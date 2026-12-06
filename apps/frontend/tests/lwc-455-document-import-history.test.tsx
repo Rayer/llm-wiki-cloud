@@ -156,13 +156,30 @@ const importPage = (items: DocumentImportRecord[], snapshot_revision: number, ne
 
 function capturePollingIntervals() {
   const callbacks: Array<() => void> = [];
-  vi.spyOn(globalThis, 'setInterval').mockImplementation(((callback: TimerHandler, delay?: number) => {
-    if (delay === 5000 && typeof callback === 'function') callbacks.push(callback as () => void);
-    return 99991 as unknown as ReturnType<typeof setInterval>;
+  const realSetInterval = globalThis.setInterval.bind(globalThis);
+  vi.spyOn(globalThis, 'setInterval').mockImplementation(((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === 5000 && typeof callback === 'function') {
+      callbacks.push(callback as () => void);
+      return realSetInterval(() => undefined, delay);
+    }
+    return realSetInterval(callback, delay, ...args);
   }) as unknown as typeof setInterval);
-  vi.spyOn(globalThis, 'clearInterval').mockImplementation((() => undefined) as typeof clearInterval);
   return callbacks;
 }
+
+it('retries waiting for a late polling registration without a DOM mutation', async () => {
+  const callbacks = capturePollingIntervals();
+  const registration = window.setTimeout(() => {
+    const timer = window.setInterval(() => undefined, 5000);
+    window.clearInterval(timer);
+  }, 0);
+  try {
+    await waitFor(() => expect(callbacks.length).toBe(1));
+  } finally {
+    window.clearTimeout(registration);
+    expect(callbacks.length).toBe(1);
+  }
+});
 
 it('fences all→failed→all responses by request generation, including the first all response', async () => {
   const firstAll = deferred<ReturnType<typeof importPage>>();
