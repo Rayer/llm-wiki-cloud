@@ -119,7 +119,7 @@ class EngineWorkflowContract(unittest.TestCase):
     def test_single_runtime_authority_stays_in_release_workflow(self):
         s=(ROOT/'.github/workflows/cd.yml').read_text()
         parsed=yaml.safe_load(s)
-        self.assertEqual(set(parsed['jobs']),{'release','pipeline-config-only','frontend-config-only','notes-resend'})
+        self.assertEqual(set(parsed['jobs']),{'release','pipeline-config-only','frontend-config-only','notes-resend','query-isolation'})
         self.assertEqual(parsed['jobs']['release']['environment'],
                          "${{ inputs.environment == 'production' && 'Production' || 'Development' }}")
         prepare=next(step for step in parsed['jobs']['release']['steps']
@@ -304,7 +304,7 @@ class EngineWorkflowContract(unittest.TestCase):
         self.assertEqual(len(dev_inputs), 25)
         self.assertIn('Prepare Release Notes package {0}', dev['run-name'])
         package_entry = dev['jobs']['prepare-release-notes-package']
-        self.assertEqual(package_entry['if'], 'inputs.prepare_release_notes_package == true')
+        self.assertEqual(package_entry['if'], "inputs.prepare_release_notes_package == true && !startsWith(inputs.operation, 'query-isolation-')")
         self.assertEqual(package_entry['uses'], './.github/workflows/prepare-release-notes-package.yml')
         self.assertEqual(package_entry['permissions'], {'contents': 'read', 'actions': 'write'})
         self.assertEqual(package_entry['with'], {
@@ -473,7 +473,7 @@ class EngineWorkflowContract(unittest.TestCase):
     def test_pinned_recovery_download_has_effective_github_token(self):
         workflow=yaml.safe_load((ROOT/'.github/workflows/cd.yml').read_text())
         release=workflow['jobs']['release']
-        self.assertEqual(release['if'],"inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend'")
+        self.assertEqual(release['if'],"inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend' && !startsWith(inputs.operation, 'query-isolation-')")
         downloads=[step for step in release['steps']
                    if step.get('name') == 'Download pinned ready artifact or checkpoint']
         self.assertEqual(len(downloads),1)
@@ -498,7 +498,7 @@ class EngineWorkflowContract(unittest.TestCase):
         dev_operation=dev_trigger['workflow_dispatch']['inputs']['operation']
         self.assertEqual(dev_operation['type'],'choice')
         self.assertEqual(dev_operation['default'],'release')
-        self.assertEqual(dev_operation['options'],['release','config-only','frontend-config-only','frontend-config-generate','deploy','rollback','reactivate','tag','readback','notes-resend','diagnose-auth-image'])
+        self.assertEqual(dev_operation['options'],['release','config-only','frontend-config-only','frontend-config-generate','deploy','rollback','reactivate','tag','readback','notes-resend','diagnose-auth-image','query-isolation-prepare','query-isolation-apply','query-isolation-recover'])
         self.assertEqual(dev['jobs']['release']['if'],
                          "github.ref == 'refs/heads/develop' && inputs.prepare_release_notes_package != true && inputs.operation != 'diagnose-auth-image' && inputs.operation != 'frontend-config-generate'")
         self.assertEqual(dev['jobs']['release']['with'],{
@@ -588,10 +588,10 @@ class EngineWorkflowContract(unittest.TestCase):
         self.assertEqual(diagnostic_wrapper['with'],{'source_sha':'${{ inputs.source_sha }}'})
 
         shared=yaml.safe_load((ROOT/'.github/workflows/cd.yml').read_text())
-        self.assertEqual(set(shared['jobs']),{'release','notes-resend','pipeline-config-only','frontend-config-only'})
+        self.assertEqual(set(shared['jobs']),{'release','notes-resend','pipeline-config-only','frontend-config-only','query-isolation'})
         job=shared['jobs']['release'];steps=job['steps']
         by_name={step.get('name'): (index,step) for index,step in enumerate(steps) if step.get('name')}
-        self.assertEqual(job['if'],"inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend'")
+        self.assertEqual(job['if'],"inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend' && !startsWith(inputs.operation, 'query-isolation-')")
         notes_resend=shared['jobs']['notes-resend']
         self.assertEqual(notes_resend['if'],"inputs.operation == 'notes-resend'")
         self.assertNotIn('needs',notes_resend)

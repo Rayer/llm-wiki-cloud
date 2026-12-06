@@ -1,0 +1,12 @@
+test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) ... ok
+test_hold1_unknown_issuance_blocks_even_valid_looking_events (test_query_isolation.IsolationTests.test_hold1_unknown_issuance_blocks_even_valid_looking_events) ... ok
+test_hold1_verified_not_issued_recovers_without_revocation_events (test_query_isolation.IsolationTests.test_hold1_verified_not_issued_recovers_without_revocation_events) ... ok
+test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) ... ok
+test_hold2_denial_must_be_inside_original_window (test_query_isolation.IsolationTests.test_hold2_denial_must_be_inside_original_window) ... ok
+test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup (test_query_isolation.IsolationTests.test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup) ... ok
+test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.036s
+
+OK

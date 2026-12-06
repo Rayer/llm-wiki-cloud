@@ -60,7 +60,7 @@ on:
         description: Config-only updates Pipeline settings; frontend-config-only publishes the selected public Frontend config without rebuilding; frontend-config-generate prepares an immutable public config artifact
         required: true
         type: choice
-        options: [release, config-only, frontend-config-only, frontend-config-generate, deploy, rollback, reactivate, tag, readback, notes-resend, diagnose-auth-image]
+        options: [release, config-only, frontend-config-only, frontend-config-generate, deploy, rollback, reactivate, tag, readback, notes-resend, diagnose-auth-image, query-isolation-prepare, query-isolation-apply, query-isolation-recover]
         default: release
       pipeline_run_timeout_seconds:
         description: Verified existing Worker Job timeout in seconds; required for Pipeline config generation
@@ -123,7 +123,7 @@ permissions:
   id-token: write
 jobs:
   prepare-release-notes-package:
-    if: inputs.prepare_release_notes_package == true
+    if: inputs.prepare_release_notes_package == true && !startsWith(inputs.operation, 'query-isolation-')
     permissions:
       contents: read
       actions: write
@@ -200,6 +200,7 @@ jobs:
       inputs.operation != 'frontend-config-generate' &&
       inputs.operation != 'readback'
       && inputs.operation != 'notes-resend'
+      && !startsWith(inputs.operation, 'query-isolation-')
     needs: release
     runs-on: ubuntu-latest
     permissions:

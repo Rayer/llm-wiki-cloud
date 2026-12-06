@@ -766,11 +766,12 @@ test('foreign-project exact-SHA candidate cannot suppress CREATE_NOT_ALLOWED', a
 
 test('DEV authority uses the protected shared engine and durable selected stage barrier', async () => {
   const source = parseYaml(await readFile(join(monorepoRoot, '.github/workflows/cd.yml'), 'utf8'));
-  assert.deepEqual(Object.keys(source.jobs), ['release', 'notes-resend', 'pipeline-config-only', 'frontend-config-only']);
+  assert.deepEqual(Object.keys(source.jobs), ['query-isolation', 'release', 'notes-resend', 'pipeline-config-only', 'frontend-config-only']);
+  assert.deepEqual(source.jobs['query-isolation'].permissions, { contents: 'read', actions: 'read' });
   assert.equal(source.concurrency.group, 'lwc-engine-${{ inputs.environment }}');
   assert.equal(source.concurrency['cancel-in-progress'], false);
   const job = source.jobs.release;
-  assert.equal(job.if, "inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend'");
+  assert.equal(job.if, "inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend' && !startsWith(inputs.operation, 'query-isolation-')");
   assert.equal(source.jobs['pipeline-config-only'].if, "inputs.operation == 'config-only'");
   assert.equal(source.jobs['frontend-config-only'].if, "inputs.operation == 'frontend-config-only'");
   assert.deepEqual(source.jobs['frontend-config-only'].permissions, { contents: 'read', actions: 'read', 'id-token': 'write' });

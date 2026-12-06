@@ -1,0 +1,230 @@
+test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) ... 
+  test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='grant') ... FAIL
+  test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='route') ... FAIL
+  test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='issued') ... FAIL
+  test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='valid_until') ... FAIL
+test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) ... FAIL
+test_hold1_unknown_issuance_blocks_even_valid_looking_events (test_query_isolation.IsolationTests.test_hold1_unknown_issuance_blocks_even_valid_looking_events) ... FAIL
+test_hold1_verified_not_issued_recovers_without_revocation_events (test_query_isolation.IsolationTests.test_hold1_verified_not_issued_recovers_without_revocation_events) ... ERROR
+test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) ... 
+  test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant=None) ... FAIL
+  test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': 'other', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 20000}) ... FAIL
+  test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 5}) ... FAIL
+  test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 6, 'valid_until': 20000}) ... FAIL
+  test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'other', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 20000}) ... FAIL
+  test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned', 'build', 'query', 'issue-grant'], 'issued': 0, 'valid_until': 20000}) ... FAIL
+test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) ... FAIL
+test_hold2_denial_must_be_inside_original_window (test_query_isolation.IsolationTests.test_hold2_denial_must_be_inside_original_window) ... ERROR
+test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup (test_query_isolation.IsolationTests.test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup) ... ERROR
+test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) ... 
+  test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) (when=9000) ... FAIL
+  test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) (when=9001) ... FAIL
+test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) ... FAIL
+
+======================================================================
+ERROR: test_hold1_verified_not_issued_recovers_without_revocation_events (test_query_isolation.IsolationTests.test_hold1_verified_not_issued_recovers_without_revocation_events)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 194, in test_hold1_verified_not_issued_recovers_without_revocation_events
+    state = q.recover(self.plan, self.actor, self.provider, self.journal, {}, 5)
+  File "/tmp/lwc500-baseline/query_isolation.py", line 238, in recover
+    need(set(revocation) == {'binding', 'events'}, 'product-revocation-required')
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/lwc500-baseline/query_isolation.py", line 28, in need
+    raise Breakpoint('query-isolation-' + reason, 'unknown', False,
+                     'retain-evidence-and-handoff')
+support.Breakpoint: query-isolation-product-revocation-required
+
+======================================================================
+ERROR: test_hold2_denial_must_be_inside_original_window (test_query_isolation.IsolationTests.test_hold2_denial_must_be_inside_original_window)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 220, in test_hold2_denial_must_be_inside_original_window
+    self.assertTrue(q.verify_revocation(**rev, now=10000)['product_revocation_verified'])
+                    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/tmp/lwc500-baseline/query_isolation.py", line 309, in verify_revocation
+    need(binding['issued'] <= usable['time'] < stop['time'] <= revoke['time'] < probe['time'] <= now <
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+         min(binding['valid_until'], binding['issued'] + 3600), 'revocation-window')
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/lwc500-baseline/query_isolation.py", line 28, in need
+    raise Breakpoint('query-isolation-' + reason, 'unknown', False,
+                     'retain-evidence-and-handoff')
+support.Breakpoint: query-isolation-revocation-window
+
+======================================================================
+ERROR: test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup (test_query_isolation.IsolationTests.test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 201, in test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup
+    state = q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 10000)
+  File "/tmp/lwc500-baseline/query_isolation.py", line 237, in recover
+    validate(plan, actor, provider, now)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/lwc500-baseline/query_isolation.py", line 123, in validate
+    need(now < plan['request']['deadline'], 'expired')
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/lwc500-baseline/query_isolation.py", line 28, in need
+    raise Breakpoint('query-isolation-' + reason, 'unknown', False,
+                     'retain-evidence-and-handoff')
+support.Breakpoint: query-isolation-expired
+
+======================================================================
+FAIL: test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='grant')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 170, in test_hold1_independent_issuance_blocks_consistent_substitution
+    with self.subTest(field=field), self.assertRaises(Breakpoint):
+                                    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='route')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 170, in test_hold1_independent_issuance_blocks_consistent_substitution
+    with self.subTest(field=field), self.assertRaises(Breakpoint):
+                                    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='issued')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 170, in test_hold1_independent_issuance_blocks_consistent_substitution
+    with self.subTest(field=field), self.assertRaises(Breakpoint):
+                                    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution) (field='valid_until')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 170, in test_hold1_independent_issuance_blocks_consistent_substitution
+    with self.subTest(field=field), self.assertRaises(Breakpoint):
+                                    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold1_independent_issuance_blocks_consistent_substitution (test_query_isolation.IsolationTests.test_hold1_independent_issuance_blocks_consistent_substitution)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 172, in test_hold1_independent_issuance_blocks_consistent_substitution
+    self.assertFalse(self.provider.cleaned or self.provider.deletes)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ['publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data'] is not false
+
+======================================================================
+FAIL: test_hold1_unknown_issuance_blocks_even_valid_looking_events (test_query_isolation.IsolationTests.test_hold1_unknown_issuance_blocks_even_valid_looking_events)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 177, in test_hold1_unknown_issuance_blocks_even_valid_looking_events
+    with self.assertRaises(Breakpoint):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant=None)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 214, in test_hold2_current_cleanup_authority_required
+    with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': 'other', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 20000})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 214, in test_hold2_current_cleanup_authority_required
+    with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 5})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 214, in test_hold2_current_cleanup_authority_required
+    with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 6, 'valid_until': 20000})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 214, in test_hold2_current_cleanup_authority_required
+    with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'other', 'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 20000})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 214, in test_hold2_current_cleanup_authority_required
+    with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required) (grant={'plan': '21c671c2a4a283239ac9cf44f115e60f5c2ec576403e69e70d4d5938895991f8', 'operator': 'Rayer', 'actions': ['cleanup-owned', 'delete-owned', 'build', 'query', 'issue-grant'], 'issued': 0, 'valid_until': 20000})
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 214, in test_hold2_current_cleanup_authority_required
+    with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold2_current_cleanup_authority_required (test_query_isolation.IsolationTests.test_hold2_current_cleanup_authority_required)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 216, in test_hold2_current_cleanup_authority_required
+    self.assertFalse(self.provider.cleaned or self.provider.deletes)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ['publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data', 'publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data'] is not false
+
+======================================================================
+FAIL: test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) (when=9000)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 248, in test_hold3_reservation_deadline_before_at_after
+    with self.subTest(when=when), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after) (when=9001)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 248, in test_hold3_reservation_deadline_before_at_after
+    with self.subTest(when=when), self.assertRaises(Breakpoint):
+                                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+AssertionError: Breakpoint not raised
+
+======================================================================
+FAIL: test_hold3_reservation_deadline_before_at_after (test_query_isolation.IsolationTests.test_hold3_reservation_deadline_before_at_after)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/rayer/orca/workspaces/llm-wiki-cloud/lwc500-cd-isolation/deploy/engine/tests/test_query_isolation.py", line 251, in test_hold3_reservation_deadline_before_at_after
+    self.assertEqual(db.execute('SELECT key FROM reservations').fetchall(), [('before',)])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [('9000',), ('9001',), ('before',)] != [('before',)]
+
+First differing element 0:
+('9000',)
+('before',)
+
+First list contains 2 additional elements.
+First extra element 1:
+('9001',)
+
+- [('9000',), ('9001',), ('before',)]
++ [('before',)]
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.134s
+
+FAILED (failures=16, errors=3)
