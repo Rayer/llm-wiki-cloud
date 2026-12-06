@@ -47,6 +47,13 @@ class _AuthConfigNoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 class Providers:
+    @staticmethod
+    def query_isolation_capabilities():
+        # LWC-500: no live create/delete, OAuth, pricing or durable budget
+        # adapter is verified. The canonical Actions branch must stop UNKNOWN;
+        # never substitute existing shared BFF deployment/rollback methods.
+        return {}
+
     def __init__(self, plan, directory):
         self.plan, self.p, self.directory = plan, plan['normalized'], Path(directory)
         self.profiles = read(ROOT / 'deploy/engine/profiles.json')

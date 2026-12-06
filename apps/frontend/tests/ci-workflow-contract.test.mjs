@@ -157,7 +157,7 @@ test('r2 registered release and recovery workflows use explicit artifact inputs'
     });
     const packageEntry = parsed.jobs['prepare-release-notes-package'];
     assert.equal(packageEntry.if, file === 'deploy-dev.yml'
-      ? 'inputs.prepare_release_notes_package == true'
+      ? "inputs.prepare_release_notes_package == true && !startsWith(inputs.operation, 'query-isolation-')"
       : "github.ref == 'refs/heads/main' && inputs.prepare_release_notes_package == true");
     assert.equal(packageEntry.uses, './.github/workflows/prepare-release-notes-package.yml');
     assert.deepEqual(packageEntry.permissions, { contents: 'read', actions: 'write' });
@@ -203,7 +203,7 @@ test('r2 registered release and recovery workflows use explicit artifact inputs'
   const operation = deployDev.on.workflow_dispatch.inputs.operation;
   assert.equal(operation.type, 'choice');
   assert.equal(operation.default, 'release');
-  assert.deepEqual(operation.options, ['release', 'config-only', 'frontend-config-only', 'frontend-config-generate', 'deploy', 'rollback', 'reactivate', 'tag', 'readback', 'notes-resend', 'diagnose-auth-image']);
+  assert.deepEqual(operation.options, ['release', 'config-only', 'frontend-config-only', 'frontend-config-generate', 'deploy', 'rollback', 'reactivate', 'tag', 'readback', 'notes-resend', 'diagnose-auth-image', 'query-isolation-prepare', 'query-isolation-apply', 'query-isolation-recover']);
   const promoteProduction = parseYaml(await workflow('promote-production.yml'));
   assert.deepEqual(promoteProduction.on.workflow_dispatch.inputs.operation.options,
     ['release', 'config-only', 'frontend-config-only', 'frontend-config-generate', 'notes-resend']);
@@ -312,7 +312,9 @@ test('DEV provisioning uses the existing auth identity and preserves hidden evid
 
 test('shared engine has one approval and one serialized runtime authority', async () => {
   const parsed = parseYaml(await workflow('cd.yml'));
-  assert.deepEqual(Object.keys(parsed.jobs), ['release', 'notes-resend', 'pipeline-config-only', 'frontend-config-only']);
+  assert.deepEqual(Object.keys(parsed.jobs), ['query-isolation', 'release', 'notes-resend', 'pipeline-config-only', 'frontend-config-only']);
+  assert.deepEqual(parsed.jobs['query-isolation'].permissions, { contents: 'read', actions: 'read' });
+  assert.doesNotMatch(JSON.stringify(parsed.jobs['query-isolation']), /secrets\.|google-github-actions|id-token|upload-artifact/);
   assert.equal(parsed.concurrency.group, 'lwc-engine-${{ inputs.environment }}');
   assert.equal(parsed.concurrency['cancel-in-progress'], false);
   const job = parsed.jobs.release;
@@ -326,7 +328,7 @@ test('shared engine has one approval and one serialized runtime authority', asyn
   });
   assert.equal(parsed.jobs.release.env.EXECUTOR_SHA, '${{ inputs.executor_sha }}');
   assert.equal(parsed.jobs.release.env.FORCE, '${{ inputs.force }}');
-  assert.equal(job.if, "inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend'");
+  assert.equal(job.if, "inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend' && !startsWith(inputs.operation, 'query-isolation-')");
   assert.equal(parsed.jobs['pipeline-config-only'].if, "inputs.operation == 'config-only'");
   assert.equal(parsed.jobs['pipeline-config-only'].permissions['id-token'], 'write');
   const frontend = parsed.jobs['frontend-config-only'];

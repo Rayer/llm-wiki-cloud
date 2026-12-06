@@ -408,7 +408,7 @@ test('DEV workflow invokes the shared engine and isolates the fixed diagnostic r
   assert.equal(workflow.on.push, undefined);
   assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['components', 'release_tag', 'release_version', 'artifact_id', 'release_notes_artifact_id', 'release_notes_action', 'release_notes_result_artifact_id', 'release_notes_operation', 'dev_artifact_id', 'frontend_config_artifact_id', 'source_sha', 'force', 'operation', 'pipeline_run_timeout_seconds', 'release_source_mode', 'auth_schema_version', 'auth_repository_id', 'auth_revision', 'auth_tree_sha256', 'auth_artifact_id', 'auth_run_id', 'auth_run_attempt', 'prepare_release_notes_package', 'package_zip_base64', 'release_notes_package_request_id']);
   assert.equal(workflow.on.workflow_dispatch.inputs.operation.type, 'choice');
-  assert.deepEqual(workflow.on.workflow_dispatch.inputs.operation.options, ['release', 'config-only', 'frontend-config-only', 'frontend-config-generate', 'deploy', 'rollback', 'reactivate', 'tag', 'readback', 'notes-resend', 'diagnose-auth-image']);
+  assert.deepEqual(workflow.on.workflow_dispatch.inputs.operation.options, ['release', 'config-only', 'frontend-config-only', 'frontend-config-generate', 'deploy', 'rollback', 'reactivate', 'tag', 'readback', 'notes-resend', 'diagnose-auth-image', 'query-isolation-prepare', 'query-isolation-apply', 'query-isolation-recover']);
   assert.equal(workflow.on.workflow_dispatch.inputs.operation.default, 'release');
   const noteInputs = workflow.on.workflow_dispatch.inputs;
   assert.deepEqual(noteInputs.release_notes_artifact_id, {
@@ -458,7 +458,7 @@ test('DEV workflow invokes the shared engine and isolates the fixed diagnostic r
   assert.equal(workflow.on.workflow_dispatch.inputs.package_zip_base64.default, '');
   assert.equal(workflow.on.workflow_dispatch.inputs.release_notes_package_request_id.type, 'string');
   const packageJob = workflow.jobs['prepare-release-notes-package'];
-  assert.equal(packageJob.if, 'inputs.prepare_release_notes_package == true');
+  assert.equal(packageJob.if, "inputs.prepare_release_notes_package == true && !startsWith(inputs.operation, 'query-isolation-')");
   assert.equal(packageJob.uses, './.github/workflows/prepare-release-notes-package.yml');
   assert.deepEqual(packageJob.permissions, { contents: 'read', actions: 'write' });
   assert.deepEqual(packageJob.with, {
@@ -480,5 +480,6 @@ test('DEV workflow invokes the shared engine and isolates the fixed diagnostic r
   assert.equal(diagnostic.secrets, 'inherit');
   assert.deepEqual(diagnostic.with, { source_sha: '${{ github.sha }}' });
   assert.ok(workflow.jobs['main-fast-forward-eligible'].if.includes("inputs.operation != 'notes-resend'"));
+  assert.ok(workflow.jobs['main-fast-forward-eligible'].if.includes("!startsWith(inputs.operation, 'query-isolation-')"));
   assert.ok(workflow.jobs['main-fast-forward-eligible'].if.includes('inputs.prepare_release_notes_package != true'));
 });
