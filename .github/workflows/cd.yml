@@ -114,8 +114,31 @@ permissions:
   contents: read
   actions: read
 jobs:
+  query-isolation:
+    if: github.repository == 'Rayer/llm-wiki-cloud' && github.ref == 'refs/heads/develop' && github.ref_protected && inputs.environment == 'development' && contains(fromJSON('["query-isolation-prepare","query-isolation-apply","query-isolation-recover"]'), inputs.operation)
+    runs-on: ubuntu-latest
+    environment: Development
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      EXECUTOR_SHA: ${{ inputs.executor_sha }}
+      GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+      ISOLATION_ENVIRONMENT: ${{ inputs.environment == 'development' && 'Development' || 'invalid' }}
+      ISOLATION_OPERATION: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.executor_sha }}
+          persist-credentials: false
+      - name: Validate reviewed executor
+        run: test "$(git rev-parse HEAD)" = "$EXECUTOR_SHA"
+      - name: LWC-500 capability admission (HOLD, no cloud transport)
+        run: python3 deploy/engine/query_isolation.py "${ISOLATION_OPERATION#query-isolation-}"
   release:
-    if: inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend'
+    if: inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend' && !startsWith(inputs.operation, 'query-isolation-')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: ${{ inputs.environment == 'production' && 'Production' || 'Development' }}
