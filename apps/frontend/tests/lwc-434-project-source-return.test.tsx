@@ -17,6 +17,14 @@ vi.mock('@/lib/api', async () => {
   };
 });
 
+// The optional notice shares the inline control's label in production. Keep its
+// action distinct so these return-flow tests exercise onAddProfile only.
+vi.mock('@/components/SharedServiceNotice', () => ({
+  SharedServiceNotice: ({ onManageProviders }: { onManageProviders?: () => void }) => (
+    <button type="button" onClick={onManageProviders}>Manage providers from shared notice</button>
+  ),
+}));
+
 import { ProjectLLMSourcePanel } from '@/components/ProjectLLMSourcePanel';
 import type { LLMProfile } from '@/lib/api';
 
@@ -47,14 +55,16 @@ afterEach(() => {
 describe('LWC-434 Project BYOK return flow', () => {
   it('selects the returned profile in the unsaved Project draft, then saves only on explicit action', async () => {
     const onAddProfile = vi.fn();
+    const onManageProviders = vi.fn();
     const view = render(
-      <ProjectLLMSourcePanel projectId="project-a" ownerId="owner-a" sessionEpoch={1} onAddProfile={onAddProfile} onManageProviders={onAddProfile} />,
+      <ProjectLLMSourcePanel projectId="project-a" ownerId="owner-a" sessionEpoch={1} onAddProfile={onAddProfile} onManageProviders={onManageProviders} />,
     );
     await screen.findByRole('combobox', { name: 'Service source' });
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Service source' }), { target: { value: 'personal' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open LLM Provider' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open LLM Provider' }));
     expect(onAddProfile).toHaveBeenCalledOnce();
+    expect(onManageProviders).not.toHaveBeenCalled();
 
     view.rerender(
       <ProjectLLMSourcePanel
@@ -62,7 +72,7 @@ describe('LWC-434 Project BYOK return flow', () => {
         ownerId="owner-a"
         sessionEpoch={1}
         onAddProfile={onAddProfile}
-        onManageProviders={onAddProfile}
+        onManageProviders={onManageProviders}
         newlyCreatedProfile={createdProfile}
       />,
     );
@@ -80,6 +90,7 @@ describe('LWC-434 Project BYOK return flow', () => {
   it('selects a newly returned provider over an existing draft and keeps cancellation unsaved', async () => {
     const existingProfile: LLMProfile = { ...createdProfile, id: 'existing-profile', name: 'Existing provider' };
     const onAddProfile = vi.fn();
+    const onManageProviders = vi.fn();
     mocks.getProjectLLMBinding.mockResolvedValue({ source: 'shared', revision: 4 });
     mocks.listLLMProfiles.mockResolvedValue([existingProfile]);
     const view = render(
@@ -88,15 +99,16 @@ describe('LWC-434 Project BYOK return flow', () => {
         ownerId="owner-a"
         sessionEpoch={1}
         onAddProfile={onAddProfile}
-        onManageProviders={onAddProfile}
+        onManageProviders={onManageProviders}
       />,
     );
     await screen.findByRole('combobox', { name: 'Service source' });
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Service source' }), { target: { value: 'personal' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Custom LLM provider' }), { target: { value: existingProfile.id } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open LLM Provider' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open LLM Provider' }));
     expect(onAddProfile).toHaveBeenCalledOnce();
+    expect(onManageProviders).not.toHaveBeenCalled();
     view.rerender(
       <ProjectLLMSourcePanel
         projectId="project-a"
