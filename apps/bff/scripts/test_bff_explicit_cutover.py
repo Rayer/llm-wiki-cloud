@@ -321,7 +321,7 @@ class SharedCDContractTest(unittest.TestCase):
                 self.assertNotIn("release_notes_package_retention_days", package_inputs)
                 self.assertEqual(package_inputs["release_notes_package_request_id"]["type"], "string")
                 package_job = workflow["jobs"]["prepare-release-notes-package"]
-                self.assertEqual(package_job["if"], "inputs.prepare_release_notes_package == true")
+                self.assertEqual(package_job["if"], "inputs.prepare_release_notes_package == true && !startsWith(inputs.operation, 'query-isolation-')")
                 self.assertEqual(package_job["uses"], "./.github/workflows/prepare-release-notes-package.yml")
                 self.assertEqual(package_job["permissions"], {"contents": "read", "actions": "write"})
                 self.assertEqual(package_job["with"], {
@@ -345,7 +345,7 @@ class SharedCDContractTest(unittest.TestCase):
                 self.assertNotIn("id-token", str(package_job))
                 operation = trigger["workflow_dispatch"]["inputs"]["operation"]
                 self.assertEqual(operation["default"], "release")
-                self.assertEqual(operation["options"], ["release", "config-only", "frontend-config-only", "frontend-config-generate", "deploy", "rollback", "reactivate", "tag", "readback", "notes-resend", "diagnose-auth-image"])
+                self.assertEqual(operation["options"], ["release", "config-only", "frontend-config-only", "frontend-config-generate", "deploy", "rollback", "reactivate", "tag", "readback", "notes-resend", "diagnose-auth-image", "query-isolation-prepare", "query-isolation-apply", "query-isolation-recover"])
                 self.assertEqual(job["with"]["operation"], "${{ inputs.operation }}")
                 self.assertEqual(job["with"]["source_sha"], "${{ inputs.operation == 'release' && (inputs.source_sha || github.sha) || inputs.source_sha }}")
                 self.assertEqual(job["with"]["executor_sha"], "${{ github.sha }}")
@@ -356,6 +356,7 @@ class SharedCDContractTest(unittest.TestCase):
                 self.assertIn("inputs.operation != 'readback'", eligibility["if"])
                 self.assertIn("inputs.operation != 'frontend-config-generate'", eligibility["if"])
                 self.assertIn("inputs.operation != 'notes-resend'", eligibility["if"])
+                self.assertIn("!startsWith(inputs.operation, 'query-isolation-')", eligibility["if"])
                 self.assertIn("inputs.prepare_release_notes_package != true", eligibility["if"])
                 self.assertEqual(eligibility["permissions"], {"contents": "read", "actions": "read", "statuses": "write"})
                 self.assertIn("${{ github.run_attempt }}", eligibility["steps"][1]["with"]["name"])
@@ -411,9 +412,10 @@ class SharedCDContractTest(unittest.TestCase):
         self.assertEqual(shared_inputs["executor_sha"], {"required": True, "type": "string"})
         self.assertEqual(shared_inputs["release_tag"], {"required": True, "type": "string"})
         self.assertEqual(shared_inputs["force"], {"type": "boolean", "default": False})
-        self.assertEqual(set(shared["jobs"]), {"release", "notes-resend", "pipeline-config-only", "frontend-config-only"})
+        self.assertEqual(set(shared["jobs"]), {"release", "notes-resend", "pipeline-config-only", "frontend-config-only", "query-isolation"})
+        self.assertEqual(shared["jobs"]["query-isolation"]["permissions"], {"contents": "read", "actions": "read"})
         job = shared["jobs"]["release"]
-        self.assertEqual(job["if"], "inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend'")
+        self.assertEqual(job["if"], "inputs.operation != 'diagnose-auth-image' && inputs.operation != 'config-only' && inputs.operation != 'frontend-config-only' && inputs.operation != 'notes-resend' && !startsWith(inputs.operation, 'query-isolation-')")
         notes_resend = shared["jobs"]["notes-resend"]
         self.assertEqual(notes_resend["if"], "inputs.operation == 'notes-resend'")
         self.assertEqual(notes_resend["environment"], job["environment"])
