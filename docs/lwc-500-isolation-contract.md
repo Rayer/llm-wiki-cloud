@@ -96,6 +96,17 @@ Recovery uses retained ownership and original operation, never resource names
 alone. Unknown create with no ownership proof preserves the resource; unknown
 delete does not resend. Cleanup failures preserve checkpoints. The shared DEV
 poststate is separately recorded and drift is not automatically attributed.
+Recovery reads an independent trusted adapter issuance receipt for this plan/run:
+`issued` binds the exact grant, route and original validity to every event;
+`verified-not-issued` accepts no revocation events and records verified absence;
+unknown or missing issuance stops before any cleanup. Caller-consistent replacement
+of the binding and all events cannot substitute for that receipt. The receipt is
+retained in the private checkpoint and cannot change across recovery attempts.
+The product denial's event time must be within original validity and the manual
+ceiling; later receipt reads are allowed. Every recovery also requires a current,
+same-plan adapter authorization limited to `cleanup-owned` and `delete-owned`.
+That authorization cannot admit apply/build/Query/issuance or refresh UID/etag.
+Missing, expired or broader authorization remains UNKNOWN, even before plan expiry.
 The 120-minute proposal is **not deletion or stop-billing assurance**; an expired
 or unknown authorization may require a named further cleanup decision. Existing
 permissions/data are preserved. Real per-item cleanup receipts/order, retained
@@ -111,6 +122,8 @@ timeout, max-instance setting or timer is treated as a hard dollar guarantee.
 Verified conservative prices and enforceable build/cleanup-failure/storage/
 egress bounds are required before paid work. No real values/default prices were
 invented. Do not blindly delete an unowned resource to satisfy cost proposals.
+The local ledger rejects every reservation at or after the plan deadline,
+independently of price validity; rejected attempts add no reservation row.
 
 Every planned question stays in the denominator, including failures, missing
 receipts, mismatched actual expansion/model/route or generation. Protected

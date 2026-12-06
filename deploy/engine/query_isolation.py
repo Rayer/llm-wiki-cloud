@@ -111,7 +111,7 @@ def request_contract(request):
     need(type(request['deadline']) is int and request['deadline'] > 0, 'deadline')
 
 
-def validate(plan, actor, provider, now):
+def validate(plan, actor, provider, now, *, recovery=False):
     authority(actor)
     content = {k: v for k, v in plan.items() if k != 'digest'}
     need(plan.get('digest') == digest(content), 'plan-integrity')
@@ -120,7 +120,7 @@ def validate(plan, actor, provider, now):
     need(plan['schema'] == 1 and plan['design'] == DESIGN and plan['authority'] == actor,
          'plan-authority-binding')
     request_contract(plan['request'])
-    need(now < plan['request']['deadline'], 'expired')
+    need(recovery or now < plan['request']['deadline'], 'expired')
     need(provider.identity() == actor, 'effective-identity')
     need(provider.verify_inputs(plan['request']) is True, 'source-config-data-identity')
     need(plan['admission'] == 'READY' and all(provider.capabilities().get(k) is True and
@@ -234,19 +234,37 @@ def apply(plan, actor, provider, journal, now):
 
 
 def recover(plan, actor, provider, journal, revocation, now):
-    validate(plan, actor, provider, now)
-    need(set(revocation) == {'binding', 'events'}, 'product-revocation-required')
-    binding = revocation['binding']
-    need(binding.get('plan') == plan['digest'] and binding.get('project') == plan['request']['data']['project'] and
-         all(binding.get(k) == actor[k] for k in ('caller', 'issuer', 'audience')) and
-         binding.get('actor') == actor['qa_actor'], 'grant-plan-binding')
-    verify_revocation(binding, revocation['events'], now)
+    validate(plan, actor, provider, now, recovery=True)
+    # This read is independent of caller-supplied revocation events. A future
+    # real adapter must attest the actual run's issuance, including absence.
+    issuance = adapter_receipt(provider, 'grant_issuance', plan)
+    need(isinstance(issuance, dict) and set(issuance) == {'plan', 'status', 'binding'} and
+         issuance['plan'] == plan['digest'] and
+         issuance['status'] in ('issued', 'verified-not-issued'), 'issuance-unknown')
+    verification = {'plan': plan['digest'], 'status': issuance['status']}
+    if issuance['status'] == 'issued':
+        need(set(revocation) == {'binding', 'events'}, 'product-revocation-required')
+        binding = issuance['binding']
+        need(isinstance(binding, dict) and binding == revocation['binding'], 'issued-grant-mismatch')
+        need(binding.get('plan') == plan['digest'] and binding.get('project') == plan['request']['data']['project'] and
+             all(binding.get(k) == actor[k] for k in ('caller', 'issuer', 'audience')) and
+             binding.get('actor') == actor['qa_actor'], 'grant-plan-binding')
+        verification.update(verify_revocation(binding, revocation['events'], now))
+    else:
+        need(issuance['binding'] is None and revocation == {}, 'not-issued-conflict')
+    cleanup_authority(plan, actor, provider, now)
     with journal.locked(plan) as (state, save):
+        need('issuance_receipt' not in state or state['issuance_receipt'] == issuance,
+             'issuance-receipt-changed')
+        state['grant_verification'] = verification
+        state['issuance_receipt'] = issuance
+        save()
         need(all(row.get('record') is not None for row in state['services'].values()),
              'create-ownership-unresolved')
         # Adapter must prove each exact newly-owned binding/data operation and
         # preserve all preexisting grants/ACLs. Empty or partial lists fail shut.
         for kind in ('publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data'):
+            cleanup_authority(plan, actor, provider, now)
             shared_guard(plan, provider, state, save, 'before-cleanup-' + kind)
             try:
                 receipt = provider.cleanup(kind, plan)
@@ -260,6 +278,7 @@ def recover(plan, actor, provider, journal, revocation, now):
                  receipt.get('owned_only') is True and receipt.get('readback') == 'complete',
                  'cleanup-' + kind)
         for name in reversed(SERVICES):
+            cleanup_authority(plan, actor, provider, now)
             shared_guard(plan, provider, state, save, 'before-delete')
             row = state['services'].get(name)
             if row is None:
@@ -297,6 +316,26 @@ def recover(plan, actor, provider, journal, revocation, now):
         return copy.deepcopy(state)
 
 
+def adapter_receipt(provider, method, *args):
+    reader = getattr(provider, method, None)
+    need(callable(reader), method + '-unavailable')
+    try:
+        return reader(*args)
+    except Exception:
+        need(False, method + '-unknown')
+
+
+def cleanup_authority(plan, actor, provider, now):
+    receipt = adapter_receipt(provider, 'cleanup_authorization', plan, now)
+    need(isinstance(receipt, dict) and
+         set(receipt) == {'plan', 'operator', 'actions', 'issued', 'valid_until'} and
+         receipt['plan'] == plan['digest'] and receipt['operator'] == actor['operator'] and
+         receipt['actions'] == ['cleanup-owned', 'delete-owned'] and
+         type(receipt['issued']) is int and type(receipt['valid_until']) is int and
+         receipt['issued'] <= now < receipt['valid_until'], 'cleanup-authority-unknown')
+    return receipt
+
+
 def verify_revocation(binding, events, now):
     """Product-level denial while original authorization could still be used."""
     need(set(events) == {'usable', 'stop', 'revoke', 'probe'}, 'revocation-events')
@@ -306,8 +345,8 @@ def verify_revocation(binding, events, now):
          all(nonempty(binding[k]) for k in ('plan', 'grant', 'project', 'actor', 'caller',
                                           'issuer', 'audience', 'route', 'auth_operator')), 'grant-identity')
     usable, stop, revoke, probe = (events[k] for k in ('usable', 'stop', 'revoke', 'probe'))
-    need(binding['issued'] <= usable['time'] < stop['time'] <= revoke['time'] < probe['time'] <= now <
-         min(binding['valid_until'], binding['issued'] + 3600), 'revocation-window')
+    need(binding['issued'] <= usable['time'] < stop['time'] <= revoke['time'] < probe['time'] <= now and
+         probe['time'] < min(binding['valid_until'], binding['issued'] + 3600), 'revocation-window')
     for event in (usable, revoke, probe):
         need(all(event.get(k) == binding[k] for k in ('grant', 'project', 'actor', 'caller',
                                                      'issuer', 'audience', 'route')) and
@@ -337,6 +376,7 @@ class Budget:
             need(db.execute('SELECT plan FROM meta WHERE id=1').fetchone()[0] == plan['digest'], 'budget-plan')
 
     def reserve(self, key, calls, price, now):
+        need(now < self.plan['request']['deadline'], 'reservation-expired')
         need(nonempty(key) and calls and sha(price.get('evidence')) and price['evidence'] ==
              self.plan['request']['budget']['price_evidence'] and now < price.get('valid_until', 0),
              'price-unverified')

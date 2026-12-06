@@ -1,4 +1,5 @@
 """TEST ONLY: no SDK, network, credentials, real grant, data or Cloud service."""
+from contextlib import closing
 import concurrent.futures
 import copy
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import sqlite3
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -56,6 +58,20 @@ class FakeProvider:
         self.audit_available, self.delete_results = True, {}
         self.drift_on_create = False
         self.pending_create = False
+        self.issuance_status = 'issued'
+        self.issuance_binding = None
+        self.cleanup_grant = 'valid'
+
+    def grant_issuance(self, plan):
+        return {'plan': plan['digest'], 'status': self.issuance_status,
+                'binding': copy.deepcopy(self.issuance_binding or revocation(plan)['binding'])
+                           if self.issuance_status == 'issued' else None}
+
+    def cleanup_authorization(self, plan, now):
+        if self.cleanup_grant != 'valid':
+            return self.cleanup_grant
+        return {'plan': plan['digest'], 'operator': self.actor['operator'],
+                'actions': ['cleanup-owned', 'delete-owned'], 'issued': 0, 'valid_until': 20000}
 
     def identity(self): return copy.deepcopy(self.actor)
     def verify_inputs(self, request): return request == self.request
@@ -141,6 +157,98 @@ class IsolationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.journal = q.Journal(self.tmp.name)
+
+    def test_hold1_independent_issuance_blocks_consistent_substitution(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        for field, replacement in [('grant', 'another-same-actor-project-grant'),
+                                   ('route', 'another-route'), ('issued', -1), ('valid_until', 9999)]:
+            rev = revocation(self.plan)
+            rev['binding'][field] = replacement
+            for event in rev['events'].values():
+                if field in event:
+                    event[field] = replacement
+            with self.subTest(field=field), self.assertRaises(Breakpoint):
+                q.recover(self.plan, self.actor, self.provider, self.journal, rev, 5)
+        self.assertFalse(self.provider.cleaned or self.provider.deletes)
+
+    def test_hold1_unknown_issuance_blocks_even_valid_looking_events(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        self.provider.issuance_status = 'unknown'
+        with self.assertRaises(Breakpoint):
+            q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 5)
+        self.assertFalse(self.provider.cleaned or self.provider.deletes)
+
+    def test_missing_adapter_receipts_remain_unknown(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        for method in ('grant_issuance', 'cleanup_authorization'):
+            original = getattr(self.provider, method)
+            setattr(self.provider, method, None)
+            with self.subTest(method=method), self.assertRaises(Breakpoint):
+                q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 5)
+            setattr(self.provider, method, original)
+        self.assertFalse(self.provider.cleaned or self.provider.deletes)
+
+    def test_hold1_verified_not_issued_recovers_without_revocation_events(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        self.provider.issuance_status = 'verified-not-issued'
+        state = q.recover(self.plan, self.actor, self.provider, self.journal, {}, 5)
+        self.assertEqual(state['grant_verification']['status'], 'verified-not-issued')
+        self.assertTrue(all(row['status'] == 'deleted' for row in state['services'].values()))
+        self.assertFalse(any('product_revocation_verified' in e for e in state['events']))
+
+    def test_hold2_late_read_accepts_historical_denial_and_narrow_cleanup(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        state = q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 10000)
+        self.assertTrue(state['grant_verification']['product_revocation_verified'])
+        self.assertEqual(len(self.provider.deletes), 2)
+        with self.assertRaises(Breakpoint):
+            q.apply(self.plan, self.actor, self.provider, self.journal, 10000)
+
+    def test_hold2_current_cleanup_authority_required(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        good = self.provider.cleanup_authorization(self.plan, 5)
+        for bad in (None, dict(good, plan='other'), dict(good, valid_until=5),
+                    dict(good, issued=6), dict(good, operator='other'),
+                    dict(good, actions=good['actions'] + ['build', 'query', 'issue-grant'])):
+            self.provider.cleanup_grant = bad
+            with self.subTest(grant=bad), self.assertRaises(Breakpoint):
+                q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 5)
+        self.assertFalse(self.provider.cleaned or self.provider.deletes)
+
+    def test_hold2_denial_must_be_inside_original_window(self):
+        rev = revocation(self.plan)
+        self.assertTrue(q.verify_revocation(**rev, now=10000)['product_revocation_verified'])
+        for when in (3600, 3601):
+            rev['events']['probe']['time'] = when
+            with self.subTest(when=when), self.assertRaises(Breakpoint):
+                q.verify_revocation(**rev, now=10000)
+
+    def test_late_cleanup_cannot_renew_or_replace_resources(self):
+        q.apply(self.plan, self.actor, self.provider, self.journal, 5)
+        self.provider.cleanup_grant = None
+        with self.assertRaises(Breakpoint):
+            q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 10000)
+        self.assertFalse(self.provider.cleaned or self.provider.deletes)
+        self.provider.cleanup_grant = 'valid'
+        record = self.provider.resources[q.SERVICES[1]]
+        for field in ('uid', 'etag'):
+            self.provider.resources[q.SERVICES[1]] = dict(record, **{field: 'replacement'})
+            with self.subTest(field=field), self.assertRaises(Breakpoint):
+                q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 10000)
+        self.assertFalse(self.provider.deletes)
+        self.assertEqual(len(self.provider.creates), 2)
+
+    def test_hold3_reservation_deadline_before_at_after(self):
+        ledger = q.Budget(str(Path(self.tmp.name) / 'deadline.db'), self.plan)
+        calls = [dict(arm='df1', stage='fast', input=1, output=1,
+                      reasoning_included=True, max_attempts=1)]
+        price = dict(evidence='f' * 64, valid_until=20000, input_rate=1, output_rate=1)
+        ledger.reserve('before', calls, price, 8999)
+        for when in (9000, 9001):
+            with self.subTest(when=when), self.assertRaises(Breakpoint):
+                ledger.reserve(str(when), calls, price, when)
+        with closing(sqlite3.connect(ledger.path)) as db:
+            self.assertEqual(db.execute('SELECT key FROM reservations').fetchall(), [('before',)])
 
     def test_prepare_readonly_and_capability_hold(self):
         self.assertFalse(self.provider.creates or self.provider.deletes)
@@ -287,7 +395,7 @@ class IsolationTests(unittest.TestCase):
             rev['events'][stage][field] = value
             with self.subTest(stage=stage, field=field), self.assertRaises(Breakpoint):
                 q.recover(self.plan, self.actor, self.provider, self.journal, rev, 5)
-        with self.assertRaises(Breakpoint): q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 3600)
+        with self.assertRaises(Breakpoint): q.recover(self.plan, self.actor, self.provider, self.journal, revocation(self.plan), 20000)
         with self.assertRaises(Breakpoint): q.recover(self.plan, self.actor, self.provider, self.journal, {}, 5)
         self.assertFalse(self.provider.cleaned or self.provider.deletes)
 
