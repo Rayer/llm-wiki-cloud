@@ -1,11 +1,41 @@
 package firestore
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+func TestQuotaReservationAccountingDiagnosticReadback(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value interface{}
+		valid bool
+	}{
+		{"legacy", nil, false},
+		{"reason", map[string]interface{}{"reason": "row_count"}, true},
+		{"bounds", map[string]interface{}{"reason": "guidance_over_limit", "actual_scalars": int64(6001), "max_scalars": int64(6000)}, true},
+		{"unknown", map[string]interface{}{"reason": "SYNTHETIC_PRIVATE_501"}, false},
+		{"extra", map[string]interface{}{"reason": "row_count", "raw": "SYNTHETIC_PRIVATE_501"}, false},
+		{"fraction", map[string]interface{}{"reason": "guidance_over_limit", "actual_scalars": 6001.5, "max_scalars": int64(6000)}, false},
+		{"unpaired", map[string]interface{}{"reason": "guidance_over_limit", "actual_scalars": int64(6001)}, false},
+		{"bad bounds", map[string]interface{}{"reason": "guidance_over_limit", "actual_scalars": int64(6000), "max_scalars": int64(6000)}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := quotaReservationFromData("synthetic", map[string]interface{}{"intent_status": "failed", "settlement_status": "released", "bootstrap_accounting_diagnostic": test.value, "profile_snapshot": map[string]interface{}{"retained": true}})
+			if (r.BootstrapAccountingDiagnostic != nil) != test.valid || r.IntentStatus != "failed" || r.ProfileSnapshot["retained"] != true {
+				t.Fatalf("readback changed compatibility: %+v", r)
+			}
+			data, _ := json.Marshal(r)
+			if strings.Contains(string(data), "accounting_diagnostic") || strings.Contains(string(data), "SYNTHETIC_PRIVATE_501") {
+				t.Fatal("internal diagnostic serialized publicly")
+			}
+		})
+	}
+}
 
 func TestQuotaDocID(t *testing.T) {
 	if got := QuotaDocID("u", "p"); got != "u__p" {

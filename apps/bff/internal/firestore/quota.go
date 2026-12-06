@@ -14,6 +14,7 @@ import (
 	"cloud.google.com/go/firestore"
 	"github.com/rayer/llm-wiki-bff/internal/observability"
 	"github.com/rayer/llm-wiki-bff/internal/pipelinequota"
+	"github.com/rayer/llm-wiki-bff/internal/profileaccounting"
 	"github.com/rayer/llm-wiki-bff/internal/profileartifacts"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -206,6 +207,7 @@ type QuotaReservation struct {
 	IntentErrorStage               string
 	IntentErrorCode                string
 	IntentErrorMessage             string
+	BootstrapAccountingDiagnostic  *profileaccounting.Diagnostic `json:"-"`
 	CreatedAt                      time.Time
 	UpdatedAt                      time.Time
 }
@@ -1501,16 +1503,16 @@ func (c *Client) MarkPipelineIntentInvocationUnknown(ctx context.Context, reserv
 
 // FailPipelineIntent records a confirmed no-execution failure and releases its
 // existing reservation in the same transaction.
-func (c *Client) FailPipelineIntent(ctx context.Context, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message string) error {
+func (c *Client) FailPipelineIntent(ctx context.Context, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message string, accounting ...*profileaccounting.Diagnostic) error {
 	return c.fs.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		return FailPipelineIntentInTransaction(ctx, tx, c.fs, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message)
+		return FailPipelineIntentInTransaction(ctx, tx, c.fs, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message, accounting...)
 	})
 }
 
 // FailPipelineIntentInTransaction settles a confirmed no-execution failure in
 // the caller's transaction so durable runtime exhaustion can release the same
 // reservation and shared claim atomically with its work record.
-func FailPipelineIntentInTransaction(ctx context.Context, tx *firestore.Transaction, fs *firestore.Client, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message string) error {
+func FailPipelineIntentInTransaction(ctx context.Context, tx *firestore.Transaction, fs *firestore.Client, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message string, accounting ...*profileaccounting.Diagnostic) error {
 	reservationRef := Collection(fs, pipelineQuotaReservationCollection).Doc(reservationID)
 	snapshot, err := tx.Get(reservationRef)
 	if status.Code(err) == codes.NotFound {
@@ -1523,7 +1525,7 @@ func FailPipelineIntentInTransaction(ctx context.Context, tx *firestore.Transact
 	if reservation.UserID != userID || reservation.ProjectID != projectID || reservation.AttemptID != attemptID {
 		return errors.New("pipeline intent owner or attempt identity mismatch")
 	}
-	return failPipelineIntentReservationInTransaction(ctx, tx, fs, reservationRef, reservation, expectedStatus, stage, code, message)
+	return failPipelineIntentReservationInTransaction(ctx, tx, fs, reservationRef, reservation, expectedStatus, stage, code, message, accounting...)
 }
 
 // SettlePipelineIntentRuntimeExhaustedInTransaction records terminal
@@ -1564,7 +1566,7 @@ func SettlePipelineIntentRuntimeExhaustedInTransaction(ctx context.Context, tx *
 	}
 }
 
-func failPipelineIntentReservationInTransaction(ctx context.Context, tx *firestore.Transaction, fs *firestore.Client, reservationRef *firestore.DocumentRef, reservation QuotaReservation, expectedStatus, stage, code, message string) error {
+func failPipelineIntentReservationInTransaction(ctx context.Context, tx *firestore.Transaction, fs *firestore.Client, reservationRef *firestore.DocumentRef, reservation QuotaReservation, expectedStatus, stage, code, message string, accounting ...*profileaccounting.Diagnostic) error {
 	if reservation.IntentStatus == "failed" && reservation.SettlementStatus == "released" {
 		return nil
 	}
@@ -1586,14 +1588,18 @@ func failPipelineIntentReservationInTransaction(ctx context.Context, tx *firesto
 		message = "Pipeline preparation failed. Review the Profile and retry this run."
 	}
 	now := time.Now().UTC()
-	if err := tx.Update(reservationRef, []firestore.Update{
+	updates := []firestore.Update{
 		{Path: "intent_status", Value: "failed"},
 		{Path: "intent_error_stage", Value: stage},
 		{Path: "intent_error_code", Value: code},
 		{Path: "intent_error_message", Value: message},
 		{Path: "intent_updated_at", Value: now},
 		{Path: "updated_at", Value: now},
-	}); err != nil {
+	}
+	if expectedStatus == "preparing" && stage == "bootstrap_output_validate" && code == "model_accounting_invalid" && len(accounting) == 1 && accounting[0] != nil && accounting[0].Valid() {
+		updates = append(updates, firestore.Update{Path: "bootstrap_accounting_diagnostic", Value: *accounting[0]})
+	}
+	if err := tx.Update(reservationRef, updates); err != nil {
 		return err
 	}
 	if projectRef != nil {
@@ -2024,6 +2030,7 @@ func quotaReservationFromData(id string, data map[string]interface{}) QuotaReser
 	reservation.IntentErrorStage, _ = data["intent_error_stage"].(string)
 	reservation.IntentErrorCode, _ = data["intent_error_code"].(string)
 	reservation.IntentErrorMessage, _ = data["intent_error_message"].(string)
+	reservation.BootstrapAccountingDiagnostic = accountingDiagnosticFromData(data["bootstrap_accounting_diagnostic"])
 	trigger, _ := data["trigger"].(string)
 	reservation.Trigger = pipelinequota.Trigger(trigger)
 	reservation.BudgetClass, _ = data["budget_class"].(string)
@@ -2380,4 +2387,32 @@ func intFromFirestore(v interface{}) int {
 	default:
 		return 0
 	}
+}
+
+// Only the fixed enum and paired integer bounds survive internal readback.
+// Legacy records and unknown or malformed metadata remain readable.
+func accountingDiagnosticFromData(value interface{}) *profileaccounting.Diagnostic {
+	data, ok := value.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	reason, ok := data["reason"].(string)
+	if !ok {
+		return nil
+	}
+	d := profileaccounting.Diagnostic{Reason: reason}
+	if reason == "guidance_over_limit" {
+		actual, aok := data["actual_scalars"].(int64)
+		max, mok := data["max_scalars"].(int64)
+		if !aok || !mok || len(data) != 3 || int64(int(actual)) != actual || int64(int(max)) != max {
+			return nil
+		}
+		d.ActualScalars, d.MaxScalars = int(actual), int(max)
+	} else if len(data) != 1 {
+		return nil
+	}
+	if !d.Valid() {
+		return nil
+	}
+	return &d
 }

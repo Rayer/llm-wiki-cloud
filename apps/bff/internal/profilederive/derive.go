@@ -390,7 +390,7 @@ func validateRequirements(requirements []Requirement) error {
 
 func validateAccounting(rows []RequirementAccounting, requirements []Requirement, includeTags bool, guidance string, tags []profileartifacts.Tag) error {
 	if len(rows) != len(requirements) {
-		return errors.New("derivation output does not account for every requirement")
+		return accountingError("row_count", errors.New("derivation output does not account for every requirement"))
 	}
 	tagRequirements := make(map[string]bool)
 	for _, tag := range tags {
@@ -401,21 +401,21 @@ func validateAccounting(rows []RequirementAccounting, requirements []Requirement
 	for index, requirement := range requirements {
 		row := rows[index]
 		if row.ID != requirement.ID || strings.TrimSpace(row.Explanation) == "" {
-			return fmt.Errorf("invalid accounting row for requirement %q", requirement.ID)
+			return accountingError("row_identity_or_explanation", fmt.Errorf("invalid accounting row for requirement %q", requirement.ID))
 		}
 		if !validDisposition(row.Disposition) {
-			return fmt.Errorf("invalid disposition for requirement %q", requirement.ID)
+			return accountingError("disposition", fmt.Errorf("invalid disposition for requirement %q", requirement.ID))
 		}
 		usesGuidance := row.Disposition == "compile_guidance" || row.Disposition == "both"
 		usesDictionary := row.Disposition == "dictionary_or_query" || row.Disposition == "both"
 		if usesGuidance && strings.TrimSpace(guidance) == "" {
-			return fmt.Errorf("requirement %q claims writing guidance but compile guidance is empty", requirement.ID)
+			return accountingError("guidance_missing", fmt.Errorf("requirement %q claims writing guidance but compile guidance is empty", requirement.ID))
 		}
 		if includeTags && usesDictionary && !tagRequirements[requirement.ID] {
 			return fmt.Errorf("requirement %q claims dictionary/query coverage without a tag", requirement.ID)
 		}
 		if row.Disposition == "limitation" && !strings.Contains(strings.ToLower(row.Explanation), "limit") && !strings.Contains(strings.ToLower(row.Explanation), "cannot") && !strings.Contains(strings.ToLower(row.Explanation), "could not") {
-			return fmt.Errorf("limitation for requirement %q is not explained as a limitation", requirement.ID)
+			return accountingError("limitation_marker", fmt.Errorf("limitation for requirement %q is not explained as a limitation", requirement.ID))
 		}
 	}
 	if violation := profilelimits.ValidateGuidance(guidance); violation != nil {
