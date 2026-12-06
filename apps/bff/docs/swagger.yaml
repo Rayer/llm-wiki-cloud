@@ -2029,7 +2029,6 @@ paths:
             $ref: '#/definitions/handler.HealthResponse'
       security:
       - BearerAuth: []
-      - ProjectHeader: []
       summary: Health check
       tags:
       - health
@@ -2913,10 +2912,12 @@ paths:
     post:
       consumes:
       - application/json
-      description: Full-text search across sources and concepts. Mode "wiki" returns
-        raw results, "full" adds AI-synthesized answer. Recovered optional AI failures
-        include bounded ai_operation_failures with the source resolved for this request
-        while retaining retrieval results. Model-prior full responses with insufficient_evidence/no_qualified_evidence
+      description: Full-text search across sources and concepts. Requires an ordinary
+        access token or Project Key in Authorization Bearer, together with a valid
+        X-Project-ID. Mode "wiki" returns raw results, "full" adds AI-synthesized
+        answer. Recovered optional AI failures include bounded ai_operation_failures
+        with the source resolved for this request while retaining retrieval results.
+        Model-prior full responses with insufficient_evidence/no_qualified_evidence
         include citations:[] and the model-prior evidence metadata; legacy nil citations
         remain omitted.
       parameters:
@@ -2943,7 +2944,7 @@ paths:
             $ref: '#/definitions/handler.ErrorResponse'
       security:
       - BearerAuth: []
-      - ProjectHeader: []
+        ProjectHeader: []
       summary: Search wiki content
       tags:
       - search
@@ -3003,8 +3004,11 @@ paths:
       - raw
   /api/v1/ready:
     get:
-      description: Returns 200 when the concept cache is warm for the request scope.
-        Returns 503 if the cache is not ready.
+      description: Requires Bearer authentication. Returns 200 when the concept cache
+        is warm for the request scope. Returns 503 if project scope is missing, generated
+        data is unavailable, or the cache is not ready. Authentication alone does
+        not guarantee readiness; X-Project-ID does not establish project scope on
+        this route.
       produces:
       - application/json
       responses:
@@ -3018,7 +3022,6 @@ paths:
             $ref: '#/definitions/handler.ReadyResponse'
       security:
       - BearerAuth: []
-      - ProjectHeader: []
       summary: Readiness check
       tags:
       - health
@@ -3180,8 +3183,8 @@ paths:
       - status
 securityDefinitions:
   BearerAuth:
-    description: 'JWT Bearer token issued by the standalone Auth service. Format:
-      \"Bearer <token>\".'
+    description: 'Authorization Bearer credential. Accepted credential kinds and permissions
+      depend on the operation. Format: \"Bearer <token>\".'
     in: header
     name: Authorization
     type: apiKey

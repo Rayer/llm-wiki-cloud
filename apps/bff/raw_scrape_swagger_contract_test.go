@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"sort"
 	"testing"
 
@@ -69,6 +70,47 @@ func TestSwaggerRawScrapeRouteContract(t *testing.T) {
 		d := readSwaggerFromDocsTemplate(t)
 		assertRawScrapeRouteContract(t, d)
 	})
+}
+
+func TestSwaggerOperationSecurityContract(t *testing.T) {
+	for _, artifactName := range []string{"json", "yaml", "docs"} {
+		t.Run(artifactName, func(t *testing.T) {
+			var artifact swaggerArtifact
+			switch artifactName {
+			case "json":
+				artifact = readSwaggerJSON(t, "docs/swagger.json")
+			case "yaml":
+				artifact = readSwaggerYAML(t, "docs/swagger.yaml")
+			default:
+				artifact = readSwaggerFromDocsTemplate(t)
+			}
+			for _, path := range []string{"/api/v1/health", "/api/v1/ready", "/api/v1/query"} {
+				t.Run(path, func(t *testing.T) {
+					method := "get"
+					want := []map[string][]string{{"BearerAuth": {}}}
+					if path == "/api/v1/query" {
+						method = "post"
+						want[0]["ProjectHeader"] = []string{}
+					}
+					operation, ok := artifact.Paths[path][method]
+					if !ok {
+						t.Fatalf("missing %s %s", method, path)
+					}
+					data, err := json.Marshal(operation)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var op rawScrapeOperation
+					if err := json.Unmarshal(data, &op); err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(op.Security, want) {
+						t.Fatalf("security = %v, want %v", op.Security, want)
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestSwaggerAdminPipelineContract_NoUnrelatedDrift(t *testing.T) {

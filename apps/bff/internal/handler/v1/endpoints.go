@@ -72,7 +72,6 @@ const (
 //	@Produce		json
 //	@Success		200		{object}	handler.HealthResponse
 //	@Security		BearerAuth
-//	@Security		ProjectHeader
 //	@Router			/api/v1/health [get]
 func (h *Handler) Health(c *gin.Context) {
 	c.JSON(http.StatusOK, handler.HealthResponse{Status: "ok"})
@@ -422,13 +421,12 @@ func projectTitleFromIndex(data []byte) string {
 // for the requesting project, 503 otherwise.
 //
 //	@Summary		Readiness check
-//	@Description	Returns 200 when the concept cache is warm for the request scope. Returns 503 if the cache is not ready.
+//	@Description	Requires Bearer authentication. Returns 200 when the concept cache is warm for the request scope. Returns 503 if project scope is missing, generated data is unavailable, or the cache is not ready. Authentication alone does not guarantee readiness; X-Project-ID does not establish project scope on this route.
 //	@Tags			health
 //	@Produce		json
 //	@Success		200	{object}	handler.ReadyResponse
 //	@Failure		503	{object}	handler.ReadyResponse
 //	@Security		BearerAuth
-//	@Security		ProjectHeader
 //	@Router			/api/v1/ready [get]
 func (h *Handler) Ready(c *gin.Context) {
 	gcsClient, err := h.GetGCSClient(c)
@@ -466,7 +464,7 @@ func (h *Handler) Ready(c *gin.Context) {
 // Query handles POST /api/v1/query using the request's GCS scope.
 //
 //	@Summary		Search wiki content
-//	@Description	Full-text search across sources and concepts. Mode "wiki" returns raw results, "full" adds AI-synthesized answer. Recovered optional AI failures include bounded ai_operation_failures with the source resolved for this request while retaining retrieval results. Model-prior full responses with insufficient_evidence/no_qualified_evidence include citations:[] and the model-prior evidence metadata; legacy nil citations remain omitted.
+//	@Description	Full-text search across sources and concepts. Requires an ordinary access token or Project Key in Authorization Bearer, together with a valid X-Project-ID. Mode "wiki" returns raw results, "full" adds AI-synthesized answer. Recovered optional AI failures include bounded ai_operation_failures with the source resolved for this request while retaining retrieval results. Model-prior full responses with insufficient_evidence/no_qualified_evidence include citations:[] and the model-prior evidence metadata; legacy nil citations remain omitted.
 //	@Tags			search
 //	@Accept			json
 //	@Produce		json
@@ -474,8 +472,7 @@ func (h *Handler) Ready(c *gin.Context) {
 //	@Success		200		{object}	handler.QueryResponse
 //	@Failure		400		{object}	handler.ErrorResponse
 //	@Failure		500		{object}	handler.ErrorResponse
-//	@Security		BearerAuth
-//	@Security		ProjectHeader
+//	@Security		BearerAuth || ProjectHeader
 //	@Router			/api/v1/query [post]
 func (h *Handler) Query(c *gin.Context) {
 	ctx, diagnostic := beginQueryDiagnostic(c.Request.Context(), "http", c.GetString("projectID"))

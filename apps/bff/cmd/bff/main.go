@@ -64,7 +64,7 @@ import (
 //	@securityDefinitions.apikey	BearerAuth
 //	@in							header
 //	@name						Authorization
-//	@description				JWT Bearer token issued by the standalone Auth service. Format: \"Bearer <token>\".
+//	@description				Authorization Bearer credential. Accepted credential kinds and permissions depend on the operation. Format: \"Bearer <token>\".
 //
 //	@securityDefinitions.apikey	ProjectHeader
 //	@in							header
