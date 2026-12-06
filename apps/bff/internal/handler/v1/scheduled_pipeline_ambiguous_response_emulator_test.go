@@ -15,6 +15,7 @@ import (
 	scopedfirestore "github.com/rayer/llm-wiki-bff/internal/firestore"
 	"github.com/rayer/llm-wiki-bff/internal/localfs"
 	"github.com/rayer/llm-wiki-bff/internal/pipelinequota"
+	"github.com/rayer/llm-wiki-bff/internal/profilederive"
 	"github.com/rayer/llm-wiki-bff/internal/profileruntime"
 	"github.com/rayer/llm-wiki-bff/internal/search"
 )
@@ -79,7 +80,7 @@ type scheduledAttemptReleaseGate struct {
 	once            sync.Once
 }
 
-func (s *scheduledAttemptReleaseGate) FailPipelineIntent(ctx context.Context, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message string) error {
+func (s *scheduledAttemptReleaseGate) FailPipelineIntent(ctx context.Context, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message string, accounting ...*profilederive.AccountingDiagnostic) error {
 	if attemptID == s.targetAttemptID {
 		s.once.Do(func() { close(s.entered) })
 		select {
@@ -88,7 +89,7 @@ func (s *scheduledAttemptReleaseGate) FailPipelineIntent(ctx context.Context, re
 			return ctx.Err()
 		}
 	}
-	err := s.Client.FailPipelineIntent(ctx, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message)
+	err := s.Client.FailPipelineIntent(ctx, reservationID, attemptID, userID, projectID, expectedStatus, stage, code, message, accounting...)
 	if attemptID == s.targetAttemptID {
 		s.result <- err
 	}

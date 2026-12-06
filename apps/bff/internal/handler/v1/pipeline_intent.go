@@ -25,7 +25,7 @@ type pipelineIntentQuotaStore interface {
 	BeginPipelineIntentInvocation(context.Context, string, string, string, string) (scopedfirestore.QuotaReservation, bool, error)
 	CompletePipelineIntentPreparation(context.Context, string, string, string, string, profileartifacts.BootstrapGuidanceRef) (bool, error)
 	MarkPipelineIntentInvocationUnknown(context.Context, string, string, string, string) error
-	FailPipelineIntent(context.Context, string, string, string, string, string, string, string, string) error
+	FailPipelineIntent(context.Context, string, string, string, string, string, string, string, string, ...*profilederive.AccountingDiagnostic) error
 }
 
 func (h *Handler) reservePipelineIntent(ctx context.Context, userID, projectID, reservationID string, mode pipelinequota.ExecutionMode, store pipelineIntentQuotaStore) (pipelinequota.Snapshot, bool, error) {
@@ -195,7 +195,7 @@ func (d *ProfileDispatcher) failPipelineIntentPreparation(ctx context.Context, s
 		stage, code = diagnostic.Stage, diagnostic.Class
 	}
 	if err := store.FailPipelineIntent(ctx, reservation.ID, reservation.AttemptID, reservation.UserID, reservation.ProjectID,
-		"preparing", stage, code, "Could not prepare compile guidance for this saved Profile. Review the Profile and retry this run."); err != nil {
+		"preparing", stage, code, "Could not prepare compile guidance for this saved Profile. Review the Profile and retry this run.", profilederive.BootstrapAccountingDiagnosticFromError(cause)); err != nil {
 		return err
 	}
 	return nil
