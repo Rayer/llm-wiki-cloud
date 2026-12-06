@@ -2916,6 +2916,9 @@ const docTemplate = `{
         "gcs.WikiPage": {
             "type": "object",
             "properties": {
+                "added_at": {
+                    "type": "string"
+                },
                 "ann_updated_at": {
                     "type": "string"
                 },
@@ -2930,6 +2933,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "content_updated_at": {
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "dirty": {
                     "type": "boolean"
@@ -3242,6 +3249,16 @@ const docTemplate = `{
         "handler.PipelineFailureDiagnostic": {
             "type": "object",
             "properties": {
+                "byok_failure_reason": {
+                    "type": "string",
+                    "enum": [
+                        "authentication",
+                        "quota",
+                        "billing",
+                        "permission",
+                        "model_configuration"
+                    ]
+                },
                 "child_command": {
                     "type": "string"
                 },
@@ -3265,16 +3282,6 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "integer"
-                },
-                "byok_failure_reason": {
-                    "type": "string",
-                    "enum": [
-                        "authentication",
-                        "quota",
-                        "billing",
-                        "permission",
-                        "model_configuration"
-                    ]
                 }
             }
         },
@@ -3803,6 +3810,9 @@ const docTemplate = `{
         "query.AIOperationFailure": {
             "type": "object",
             "properties": {
+                "actionable_reason": {
+                    "type": "string"
+                },
                 "class": {
                     "type": "string"
                 },
@@ -3820,6 +3830,9 @@ const docTemplate = `{
         "releasenotes.ContentResponse": {
             "type": "object",
             "properties": {
+                "canonical_product_version": {
+                    "type": "string"
+                },
                 "entries": {
                     "type": "array",
                     "items": {
@@ -3827,6 +3840,12 @@ const docTemplate = `{
                     }
                 },
                 "is_current": {
+                    "type": "boolean"
+                },
+                "legacy_alias": {
+                    "type": "boolean"
+                },
+                "legacy_fallback": {
                     "type": "boolean"
                 },
                 "locale": {
@@ -3845,6 +3864,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "requested_locale": {
+                    "type": "string"
+                },
+                "requested_product_version": {
                     "type": "string"
                 },
                 "schema_version": {
@@ -3878,8 +3900,23 @@ const docTemplate = `{
         "releasenotes.IndexResponse": {
             "type": "object",
             "properties": {
+                "compatibility_aliases": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/releasenotes.PublicAlias"
+                    }
+                },
+                "component_details_status": {
+                    "type": "string"
+                },
                 "current": {
                     "$ref": "#/definitions/releasenotes.VersionSummary"
+                },
+                "current_components": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/releasenotes.PublicComponent"
+                    }
                 },
                 "current_product_version": {
                     "type": "string"
@@ -3901,6 +3938,52 @@ const docTemplate = `{
                 },
                 "schema_version": {
                     "type": "integer"
+                }
+            }
+        },
+        "releasenotes.PublicAlias": {
+            "type": "object",
+            "properties": {
+                "canonical_version": {
+                    "type": "string"
+                },
+                "legacy_row_version": {
+                    "type": "string"
+                },
+                "requested_version": {
+                    "type": "string"
+                }
+            }
+        },
+        "releasenotes.PublicComponent": {
+            "type": "object",
+            "properties": {
+                "commit": {
+                    "type": "string"
+                },
+                "component": {
+                    "type": "string"
+                },
+                "deployment_id": {
+                    "type": "string"
+                },
+                "image_digest": {
+                    "type": "string"
+                },
+                "image_tag": {
+                    "type": "string"
+                },
+                "job_name": {
+                    "type": "string"
+                },
+                "product_version": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                },
+                "source_sha": {
+                    "type": "string"
                 }
             }
         },

@@ -117,7 +117,7 @@ type WikiPage struct {
 	Status            string   `json:"status"`
 	UpdatedAt         *string  `json:"updated_at"`
 	AddedAt           *string  `json:"added_at,omitempty"`
-	ContentUpdatedAt  *string  `json:"content_updated_at"`
+	ContentUpdatedAt  *string  `json:"content_updated_at" extensions:"x-nullable"`
 	Quality           string   `json:"quality,omitempty"`
 	Concepts          []string `json:"concepts,omitempty"`
 	SourceURL         string   `json:"source_url,omitempty"`

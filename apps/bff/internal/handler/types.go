@@ -316,7 +316,7 @@ type PipelineFailureDiagnostic struct {
 	Child             string `json:"child_command,omitempty"`
 	ExitCode          *int   `json:"exit_code,omitempty"`
 	Message           string `json:"message,omitempty"`
-	BYOKFailureReason string `json:"byok_failure_reason,omitempty"`
+	BYOKFailureReason string `json:"byok_failure_reason,omitempty" enums:"authentication,quota,billing,permission,model_configuration"`
 }
 
 func ValidBYOKFailureReason(reason string) bool {
