@@ -17,6 +17,14 @@ CALLER = '.github/workflows/deploy-dev.yml'
 CLEANUP = ('publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data')
 
 
+def job_projection(job, actor):
+    q.need(isinstance(job, dict) and set(job) == {'run_id', 'run_attempt', 'job', 'job_id', 'check_run_id'} and
+           job['job'] == 'query-isolation' and job['run_id'] == actor['run_id'] and
+           job['run_attempt'] == actor['run_attempt'] and
+           all(isinstance(job[k], str) and re.fullmatch(r'[1-9][0-9]*', job[k])
+               for k in ('run_id', 'run_attempt', 'job_id', 'check_run_id')), 'adapter-job-projection')
+
+
 def continuation_scope(relation, origin):
     """Validate projections only; an independent verifier must authorize them."""
     q.need(isinstance(relation, dict) and set(relation) == {'origin', 'plan', 'execution'} and
@@ -30,12 +38,7 @@ def continuation_scope(relation, origin):
            {k: v for k, v in current['actor'].items() if k not in ('run_id', 'run_attempt')} ==
            {k: v for k, v in origin['actor'].items() if k not in ('run_id', 'run_attempt')},
            'adapter-continuation-scope')
-    job = current['job']
-    q.need(isinstance(job, dict) and set(job) == {'run_id', 'run_attempt', 'job', 'job_id', 'check_run_id'} and
-           job['job'] == 'query-isolation' and job['run_id'] == current['actor']['run_id'] and
-           job['run_attempt'] == current['actor']['run_attempt'] and
-           all(isinstance(job[k], str) and re.fullmatch(r'[1-9][0-9]*', job[k])
-               for k in ('run_id', 'run_attempt', 'job_id', 'check_run_id')), 'adapter-continuation-job')
+    job_projection(current['job'], current['actor'])
 
 
 class ActionsAdapter:
@@ -73,6 +76,8 @@ class ActionsAdapter:
                type(value.get('valid_until')) is int and
                value['issued'] <= self.clock() < value['valid_until'], 'adapter-actions-attestation')
         job = value.get('execution')
+        if 'execution' in value:
+            job_projection(job, actor)
         q.need(self.job is None or self.job == job, 'adapter-actions-job-changed')
         self.job = copy.deepcopy(job)
         if self.continuation is not None:
@@ -328,6 +333,7 @@ class CheckpointJournal:
                 version += 1
             yield state, save
         finally:
+            q.need(a.scoped(plan) == binding, 'adapter-checkpoint-release-binding')
             a.receipt('checkpoint-release', dict(binding, lease=lease))
 
 

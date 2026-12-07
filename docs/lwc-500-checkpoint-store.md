@@ -173,6 +173,10 @@ current request, operation, run/attempt, job/check-run association, repository,
 workflow/caller SHA/ref, protected ref, Development and effective identity. It
 must reject a request for historical IDs that differ from the actual executor.
 Copied OIDC subject/environment strings and shape checks cannot prove these facts.
+Every explicitly supplied projection is validated at context admission, including
+prepare; explicit null/malformed values or the shared `release` job fail UNKNOWN
+before provider/storage access. Only a genuinely absent execution projection keeps
+the legacy same-run synthetic contract.
 
 For a later run (or an explicit job projection), the adapter requires a separate
 `plan-continuation` exchange before plan-read/storage/provider access. Its binding is
@@ -205,6 +209,12 @@ bucket/prefix/principal against both the continuation custody and durable custod
 retaining only a key or each client's own stable scope is insufficient. New holders
 can differ; they cannot use another holder's lease or steal an abandoned lease.
 The original lease/CAS/save-before-send/no-blind-resend protocol is unchanged.
+Release also rechecks current Actions context and the exact same fresh continuation
+and scoped binding. If that authority is unavailable, mismatched or expired after
+acquisition, the held lease stays committed: no release write, default release
+authorization or automatic takeover. Valid authority still releases on normal
+completion or engine error. Resolving an abandoned lease remains a separate
+technical fencing/recovery dependency, with no new people/QA gate.
 Private source evidence must also forbid privileged copies/rewrites claiming a
 different authority; this client does not manufacture backend custody guarantees.
 

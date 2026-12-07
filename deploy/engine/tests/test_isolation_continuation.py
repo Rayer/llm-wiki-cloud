@@ -76,6 +76,79 @@ class ContinuationTests(unittest.TestCase):
                 len(self.b.objects.calls), len(self.b.calls),
                 copy.deepcopy(self.b.provider.creates), copy.deepcopy(self.b.provider.deletes))
 
+    def test_review_prepare_rejects_explicit_invalid_job_before_any_io(self):
+        valid = {'run_id': '123', 'run_attempt': '1', 'job': 'query-isolation',
+                 'job_id': '789', 'check_run_id': '790'}
+        invalid = [None, {}, dict(valid, job='release'), dict(valid, run_id='456'),
+                   dict(valid, run_attempt='2'), dict(valid, job_id=''),
+                   dict(valid, check_run_id='0'), dict(valid, job_id=789),
+                   dict(valid, check_run_id=True), dict(valid, extra='unknown')]
+        for job in invalid:
+            with self.subTest(job=job):
+                b = StoredBoundary()
+                b.context_overrides = {'execution': job}
+                with self.assertRaises(Breakpoint):
+                    execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+                self.assertFalse(b.calls)
+                self.assertFalse(b.objects.calls)
+                self.assertIsNone(b.objects.value)
+
+    def test_review_valid_explicit_prepare_and_later_run_release_normally(self):
+        self.b.pending = True
+        with self.assertRaises(Breakpoint): execute(self.adapter('apply'), self.plan)
+        self.assertIsNone(parse(self.b.objects.value)['lease'])
+        execute(self.adapter('apply'), self.plan)
+        self.assertIsNone(parse(self.b.objects.value)['lease'])
+        b = ContinuationBoundary()
+        b.context_overrides = {'execution': {'run_id': '123', 'run_attempt': '1',
+            'job': 'query-isolation', 'job_id': '789', 'check_run_id': '790'}}
+        plan = execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+        self.assertEqual(parse(b.objects.value)['authority']['plan'], plan)
+        b.dispatch(plan, 'apply')
+        b.pending = True
+        with self.assertRaises(Breakpoint):
+            execute(ActionsAdapter(b, b.current, b.request, 'apply', lambda: b.now), plan)
+        self.assertIsNone(parse(b.objects.value)['lease'])
+        b.dispatch(plan, 'apply', attempt='2', job='791', check='792')
+        execute(ActionsAdapter(b, b.current, b.request, 'apply', lambda: b.now), plan)
+        self.assertIsNone(parse(b.objects.value)['lease'])
+        self.assertEqual(len(b.provider.creates), 2)
+
+    def test_review_lost_continuation_after_acquire_retains_lease_without_release_write(self):
+        for fault in ('unavailable', 'mismatched', 'expired', 'actions'):
+            with self.subTest(fault=fault):
+                b = ContinuationBoundary()
+                plan = execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+                b.dispatch(plan, 'apply')
+                before_calls = copy.deepcopy(b.calls)
+                original = b.verified_exchange
+                acquired = {}
+
+                def exchange(kind, binding):
+                    result = original(kind, binding)
+                    if kind == 'checkpoint-acquire':
+                        acquired.update(value=b.objects.value, generation=b.objects.generation,
+                            posts=sum(r['method'] == 'POST' for r in b.objects.calls),
+                            lease=copy.deepcopy(parse(b.objects.value)['lease']))
+                        if fault == 'unavailable': b.fail = 'plan-continuation'
+                        if fault == 'mismatched': b.relation_fault = lambda r: r.update(binding={})
+                        if fault == 'expired':
+                            b.relation_fault = lambda r: r['payload'].update(valid_until=b.now)
+                        if fault == 'actions': b.fail = 'actions-context'
+                    return result
+
+                b.verified_exchange = exchange
+                with self.assertRaises(Breakpoint):
+                    execute(ActionsAdapter(b, b.current, b.request, 'apply', lambda: b.now), plan)
+                self.assertTrue(acquired['lease'])
+                self.assertEqual(b.objects.value, acquired['value'])
+                self.assertEqual(b.objects.generation, acquired['generation'])
+                self.assertEqual(parse(b.objects.value)['lease'], acquired['lease'])
+                self.assertEqual(sum(r['method'] == 'POST' for r in b.objects.calls), acquired['posts'])
+                self.assertEqual(b.calls, before_calls)
+                self.assertFalse(b.provider.creates)
+                self.assertFalse(b.provider.deletes)
+
     def test_original_plan_applies_in_an_independently_authorized_later_run(self):
         original = parse(self.b.objects.value)
         self.b.dispatch(self.plan, 'apply')
