@@ -11,7 +11,7 @@ import uuid
 from urllib.parse import quote
 
 import query_isolation as q
-from isolation_adapter import WORKFLOW, CALLER
+from isolation_adapter import WORKFLOW, CALLER, continuation_scope
 from support import Breakpoint, digest
 
 PREFIX = 'lwc500/checkpoints/v1/'
@@ -40,22 +40,25 @@ def parse(data):
 
 class CheckpointStore:
     def __init__(self, binding, attestor, transport, clock):
-        q.need(isinstance(binding, dict) and set(binding) == BASE_KEYS and q.sha(binding.get('request')) and
+        q.need(isinstance(binding, dict) and set(binding) in (BASE_KEYS, BASE_KEYS | {'continuation', 'custody'}) and q.sha(binding.get('request')) and
                binding.get('workflow') == WORKFLOW and binding.get('caller_workflow') == CALLER,
                'store-origin')
         q.authority(binding['actor'])  # Shape only, not an attestation substitute.
-        self.binding = copy.deepcopy(binding)
+        self.access_binding = copy.deepcopy(binding)
+        self.binding = {k: copy.deepcopy(binding[k]) for k in BASE_KEYS}
+        if 'continuation' in binding:
+            continuation_scope(binding['continuation'], self.binding)
         self.attestor, self.transport, self.clock = attestor, transport, clock
         self.scope = None
         self.admission()
 
     def admission(self):
         try:
-            receipt = self.attestor.verified_exchange('checkpoint-store-admission', copy.deepcopy(self.binding))
+            receipt = self.attestor.verified_exchange('checkpoint-store-admission', copy.deepcopy(self.access_binding))
         except Exception:
             q.need(False, 'store-attestation-unavailable')
         q.need(isinstance(receipt, dict) and set(receipt) == {'binding', 'payload'} and
-               receipt['binding'] == self.binding, 'store-attestation-binding')
+               receipt['binding'] == self.access_binding, 'store-attestation-binding')
         value = receipt['payload']
         q.need(isinstance(value, dict) and set(value) == {'bucket', 'prefix', 'principal', 'holder',
                'evidence', 'issued', 'valid_until'} and
@@ -64,6 +67,9 @@ class CheckpointStore:
                q.sha(value['evidence']) and type(value['issued']) is int and type(value['valid_until']) is int and
                value['issued'] <= self.clock() < value['valid_until'], 'store-attestation-scope')
         scope = {k: value[k] for k in ('bucket', 'prefix', 'principal', 'holder')}
+        if 'continuation' in self.access_binding:
+            q.need(self.access_binding['custody'] == {k: scope[k] for k in ('bucket', 'prefix', 'principal')},
+                   'store-original-custody')
         q.need(self.scope is None or self.scope == scope, 'store-custody-changed')
         self.scope = scope
         return value
@@ -105,11 +111,13 @@ class CheckpointStore:
         return int(value['generation'])
 
     def validate(self, value):
-        q.need(isinstance(value, dict) and set(value) == {'schema', 'binding', 'authority', 'version',
+        q.need(isinstance(value, dict) and set(value) == {'schema', 'binding', 'custody', 'authority', 'version',
                'epoch', 'lease', 'state', 'write_id'} and value['schema'] == 1 and
                value['binding'] == self.binding and type(value['version']) is int and value['version'] >= 0 and
                type(value['epoch']) is int and value['epoch'] >= 0 and q.nonempty(value['write_id']),
                'store-document')
+        q.need(value['custody'] == {k: self.scope[k] for k in ('bucket', 'prefix', 'principal')},
+               'store-original-custody')
         authority = value['authority']
         q.need(isinstance(authority, dict) and set(authority) == {'plan', 'subjects'}, 'store-authority')
         plan, subjects = authority['plan'], authority['subjects']
@@ -119,6 +127,8 @@ class CheckpointStore:
                isinstance(subjects, dict) and set(subjects) == {'publisher', 'issuer', 'revoker', 'qa'} and
                all(q.nonempty(s) for s in subjects.values()), 'store-original-authority')
         q.request_contract(plan['request'])
+        if 'continuation' in self.access_binding:
+            q.need(self.access_binding['continuation']['plan'] == plan['digest'], 'store-continuation-plan')
         state = value['state']
         q.need(isinstance(state, dict) and state.get('plan') == plan['digest'] and
                set(state) <= {'plan', 'services', 'events', 'grant_verification', 'issuance_receipt'} and
@@ -227,13 +237,17 @@ class CheckpointStore:
         extra = {'plan-commit': {'plan', 'subjects'}, 'plan-read': set(),
                  'checkpoint-acquire': {'plan'}, 'checkpoint-cas': {'plan', 'lease', 'version', 'state', 'state_digest'},
                  'checkpoint-release': {'plan', 'lease'}}
-        q.need(kind in KINDS and isinstance(binding, dict) and set(binding) == BASE_KEYS | extra[kind] and
-               {k: binding[k] for k in BASE_KEYS} == self.binding, 'store-request-binding')
+        keys = set(self.access_binding)
+        q.need(kind in KINDS and isinstance(binding, dict) and set(binding) == keys | extra[kind] and
+               {k: binding[k] for k in keys} == self.access_binding and
+               not (kind == 'plan-commit' and 'continuation' in keys), 'store-request-binding')
         value, generation = self.read()
         if kind == 'plan-commit':
             authority = {k: copy.deepcopy(binding[k]) for k in ('plan', 'subjects')}
             if value is None:
-                value = {'schema': 1, 'binding': self.binding, 'authority': authority, 'version': 0,
+                value = {'schema': 1, 'binding': self.binding,
+                         'custody': {k: self.scope[k] for k in ('bucket', 'prefix', 'principal')},
+                         'authority': authority, 'version': 0,
                          'epoch': 0, 'lease': None, 'state': {'plan': authority['plan']['digest'],
                          'services': {}, 'events': []}, 'write_id': 'initial'}
                 value = self.write(value, 0)

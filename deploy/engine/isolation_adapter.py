@@ -17,6 +17,27 @@ CALLER = '.github/workflows/deploy-dev.yml'
 CLEANUP = ('publisher_grant', 'invoker', 'wif_binding', 'runtime_iam', 'acl', 'synthetic_data')
 
 
+def continuation_scope(relation, origin):
+    """Validate projections only; an independent verifier must authorize them."""
+    q.need(isinstance(relation, dict) and set(relation) == {'origin', 'plan', 'execution'} and
+           relation['origin'] == origin and q.sha(relation['plan']), 'adapter-continuation-origin')
+    current = relation['execution']
+    q.need(isinstance(current, dict) and set(current) == set(origin) | {'operation', 'job'} and
+           current['operation'] in ('apply', 'recover'), 'adapter-continuation-operation')
+    q.authority(current['actor'])
+    q.need({k: v for k, v in current.items() if k not in ('actor', 'operation', 'job')} ==
+           {k: v for k, v in origin.items() if k != 'actor'} and
+           {k: v for k, v in current['actor'].items() if k not in ('run_id', 'run_attempt')} ==
+           {k: v for k, v in origin['actor'].items() if k not in ('run_id', 'run_attempt')},
+           'adapter-continuation-scope')
+    job = current['job']
+    q.need(isinstance(job, dict) and set(job) == {'run_id', 'run_attempt', 'job', 'job_id', 'check_run_id'} and
+           job['job'] == 'query-isolation' and job['run_id'] == current['actor']['run_id'] and
+           job['run_attempt'] == current['actor']['run_attempt'] and
+           all(isinstance(job[k], str) and re.fullmatch(r'[1-9][0-9]*', job[k])
+               for k in ('run_id', 'run_attempt', 'job_id', 'check_run_id')), 'adapter-continuation-job')
+
+
 class ActionsAdapter:
     def __init__(self, boundary, actor, request, operation, clock):
         q.authority(actor)
@@ -27,6 +48,8 @@ class ActionsAdapter:
         self.operation = operation
         self.binding = {'actor': self.actor, 'request': digest(request),
                         'workflow': WORKFLOW, 'caller_workflow': CALLER}
+        self.execution_binding = copy.deepcopy(self.binding)
+        self.job, self.continuation, self.custody = None, None, None
         self.context()
 
     def receipt(self, kind, binding):
@@ -40,16 +63,51 @@ class ActionsAdapter:
         return copy.deepcopy(result['payload'])
 
     def context(self):
-        value = self.receipt('actions-context', dict(self.binding, operation=self.operation))
+        value = self.receipt('actions-context', dict(self.execution_binding, operation=self.operation))
+        actor = self.execution_binding['actor']
         q.need(value.get('event_name') == 'workflow_dispatch' and
-               value.get('workflow_ref') == 'Rayer/llm-wiki-cloud/' + CALLER + '@' + self.actor['ref'] and
-               value.get('workflow_sha') == self.actor['executor_sha'] and
-               value.get('job_workflow_ref') == 'Rayer/llm-wiki-cloud/' + WORKFLOW + '@' + self.actor['ref'] and
-               value.get('job_workflow_sha') == self.actor['executor_sha'] and type(value.get('issued')) is int and
+               value.get('workflow_ref') == 'Rayer/llm-wiki-cloud/' + CALLER + '@' + actor['ref'] and
+               value.get('workflow_sha') == actor['executor_sha'] and
+               value.get('job_workflow_ref') == 'Rayer/llm-wiki-cloud/' + WORKFLOW + '@' + actor['ref'] and
+               value.get('job_workflow_sha') == actor['executor_sha'] and type(value.get('issued')) is int and
                type(value.get('valid_until')) is int and
                value['issued'] <= self.clock() < value['valid_until'], 'adapter-actions-attestation')
+        job = value.get('execution')
+        q.need(self.job is None or self.job == job, 'adapter-actions-job-changed')
+        self.job = copy.deepcopy(job)
+        if self.continuation is not None:
+            self.authorize_continuation()
+
+    def authorize_continuation(self):
+        value = self.receipt('plan-continuation', self.continuation)
+        q.need(set(value) == {'source', 'custody', 'evidence', 'issued', 'valid_until'} and
+               value['source'] == 'committed-plan-authority' and q.sha(value['evidence']) and
+               type(value['issued']) is int and type(value['valid_until']) is int and
+               value['issued'] <= self.clock() < value['valid_until'], 'adapter-continuation-unknown')
+        custody = value['custody']
+        q.need(isinstance(custody, dict) and set(custody) == {'bucket', 'prefix', 'principal'} and
+               all(q.nonempty(v) for v in custody.values()) and
+               (self.custody is None or self.custody == custody), 'adapter-continuation-custody')
+        self.custody = copy.deepcopy(custody)
+
+    def bind_plan(self, plan):
+        q.need(plan.get('digest') == digest({k: v for k, v in plan.items() if k != 'digest'}) and
+               plan.get('request') == self.request, 'adapter-continuation-plan')
+        q.authority(plan['authority'])
+        origin = dict(self.execution_binding, actor=copy.deepcopy(plan['authority']))
+        if origin != self.execution_binding or self.job is not None:
+            relation = {'origin': origin, 'plan': plan['digest'],
+                        'execution': dict(self.execution_binding, operation=self.operation, job=self.job)}
+            continuation_scope(relation, origin)
+            self.continuation = copy.deepcopy(relation)
+            self.authorize_continuation()  # Before plan-read or any storage access.
+            self.binding = dict(origin, continuation=self.continuation, custody=self.custody)
+            # The engine's immutable ownership projection stays original. The
+            # current authenticated executor is separately retained above.
+            self.actor = copy.deepcopy(plan['authority'])
 
     def scoped(self, plan):
+        self.context()
         q.need(plan['authority'] == self.actor and plan['request'] == self.request,
                'adapter-plan-scope')
         return dict(self.binding, plan=plan['digest'])
@@ -285,6 +343,7 @@ def execute(adapter, plan=None):
                'adapter-plan-uncommitted')
         return plan
     q.need(isinstance(plan, dict), 'adapter-retained-plan-required')
+    a.bind_plan(plan)
     authority = a.receipt('plan-read', a.binding)
     q.need(set(authority) == {'plan', 'subjects'} and authority['plan'] == plan,
            'adapter-retained-plan-mismatch')

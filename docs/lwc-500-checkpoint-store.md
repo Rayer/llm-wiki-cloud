@@ -24,13 +24,25 @@ transport. It has no credentials, network implementation, SDK, shell, CLI,
 default bucket or normal workflow wiring. Canonical workflows/permissions and
 capability activation remain unchanged. The existing CLI still stops UNKNOWN.
 
-One object contains `{schema,binding,authority,version,epoch,lease,state,write_id}`.
+One object contains `{schema,binding,custody,authority,version,epoch,lease,state,write_id}`.
 The key is fixed to `lwc500/checkpoints/v1/<digest(original-binding)>/authority.json`.
 The original binding includes actor/run/attempt/source/executor and request digest
 plus canonical caller/reusable workflow paths. `authority` contains the original
 engine plan and four qualified subjects. Plan commit is create-only; a later
 commit may only read/acknowledge the same envelope. State updates preserve it.
 No arbitrary key, listing, DELETE, ACL parameter or target override is admitted.
+`custody` commits the independently admitted original `{bucket,prefix,principal}`;
+each client must match it. Older candidate documents lacking custody fail UNKNOWN
+rather than being silently adopted or migrated. No live backend is installed.
+The schema number remains 1 for this uninstalled candidate, but only the new
+complete envelope is accepted. The original key/prefix and old bytes are not
+migrated, overwritten or backfilled. Current admission values prove only current
+custody and cannot establish where an older plan was originally committed.
+Source has no installed transport and the supplied platform evidence identifies
+no verified private checkpoint API; this is not an inventory claim that no
+external object exists. Any old external candidate would require separately
+proven original custody and a reviewed migration contract, which is not supplied
+or authorized by this slice. Existing #258 same-run lifecycle/guard tests remain.
 The document is bounded to 1 MiB; detailed answers/raw expansion are not this
 checkpoint store's purpose and remain in the separate protected locator contract.
 
@@ -146,10 +158,68 @@ unavailable. Majordomo's custody work, GateAuth-Dev issuer/revoker evidence
 `msg_734df8226c60` and Orchestrator publication evidence `msg_2f226c2d35b0` are
 separate handoffs; local implementation does not wait for or replace them.
 
+## Offline cross-run continuation boundary
+
+Implementation/review scope: item 579 e11131/e11966, `msg_6f4a398a5bc9`, design
+item 330 e11110. The existing manual wrapper selects one operation per dispatch;
+prepare, apply and recover may therefore have different Actions runs. Changing
+the original binding's run ID would select another key and cannot resume a plan.
+No wrapper, workflow permission, CLI, activation or approval rule changes here.
+
+The injected `actions-context` verifier may return an `execution` projection:
+`{run_id,run_attempt,job,job_id,check_run_id}`. IDs are positive decimal strings;
+job must be `query-isolation`. The verifier must independently authenticate the
+current request, operation, run/attempt, job/check-run association, repository,
+workflow/caller SHA/ref, protected ref, Development and effective identity. It
+must reject a request for historical IDs that differ from the actual executor.
+Copied OIDC subject/environment strings and shape checks cannot prove these facts.
+
+For a later run (or an explicit job projection), the adapter requires a separate
+`plan-continuation` exchange before plan-read/storage/provider access. Its binding is
+`{origin,plan,execution}`: `origin` is the exact original base binding, `plan` is
+the original full plan digest, and `execution` is the independently attested
+current base binding plus the exact `operation` and `job` projection above.
+Its payload is exactly
+`{source:'committed-plan-authority',custody:{bucket,prefix,principal},evidence,issued,valid_until}`.
+The configured verifier must authenticate the original committed authority/source
+and its original custody, verify freshness and this precise continuation relation
+against an independent authority, and then return the bound receipt. A caller's
+self-consistent digest, copied receipt from another plan/job/operation or boolean
+does not implement that verifier. Qualification may be refreshed for the same
+relation; the adapter rechecks it before scoped operations/provider sends and
+checkpoint saves. No actual continuation authority/transport is installed.
+
+Only run ID/attempt may differ in the actor projection. Reviewed source/executor,
+operator, pool/WIF subject, runtime/caller, issuer/audience, QA and request remain
+identical. The engine receives the original plan authority only after this
+relation is verified; the adapter separately retains the actual current executor
+for every Actions-context check. Original grant/readback/cleanup authority,
+deadline, qualified role mapping and plan/state/UID/etag/LRO checks remain in force.
+This is a scoped continuation, not a new permission or role reassignment.
+
+Storage access carries the original base binding plus the full continuation and
+the receipt's original custody. Store admission independently binds this entire
+access envelope to original custody and the current job holder, before any HTTP
+request. The object key/document binding stay original. The store checks admitted
+bucket/prefix/principal against both the continuation custody and durable custody;
+retaining only a key or each client's own stable scope is insufficient. New holders
+can differ; they cannot use another holder's lease or steal an abandoned lease.
+The original lease/CAS/save-before-send/no-blind-resend protocol is unchanged.
+Private source evidence must also forbid privileged copies/rewrites claiming a
+different authority; this client does not manufacture backend custody guarantees.
+
+Legacy same-run synthetic clients remain compatible. They still require independent
+current Actions and store admission; the legacy interface is not a live bypass.
+Formal run/job/check-run provenance, original continuation-source qualification,
+private custody/authenticated transport, fencing and all existing provider/issuer/
+publisher dependencies remain unimplemented/UNKNOWN. Existing platform evidence
+above still prevents live admission. No people/QA gate or operational path is added.
+
 ## Local replay and evidence classification
 
 ```sh
 python3.14 -W error::ResourceWarning -m unittest discover -s deploy/engine/tests -p test_isolation_store.py -k minimal_replay -v
+python3.14 -W error::ResourceWarning -m unittest discover -s deploy/engine/tests -p test_isolation_continuation.py -v
 python3.14 -W error::ResourceWarning -m unittest discover -s deploy/engine/tests -p '*isolation*.py' -v
 ```
 
