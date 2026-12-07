@@ -61,9 +61,37 @@ values are synthetic, not suggested principals. Config seal references must come
 from the existing Go queryconfig validator through a future trusted adapter;
 the Python projection itself does not validate Go's canonical seal.
 
+`queryconfig.VerifyLWC500SealedPair` is an offline reusable byte verifier, with no
+runtime/CLI/workflow wiring. Callers must independently authenticate the approved
+bundle's per-arm raw SHA-256 (`sha256:` plus lowercase hex) and exact ConfigRevision,
+and publication evidence for the synthetic project/generation/**ConceptsDigest**.
+ConceptsDigest is not inferred from this experiment's generic corpus digest;
+paths locate files and confer no identity or bundle approval. Arbitrary self-sealed
+files with caller-invented pins do not establish that external authority.
+
+The helper securely loads each bounded descriptor once via LoadFileCanonicalBytes,
+requires exact CanonicalJSON bytes/raw pins/revisions and existing seal/profile/
+prompt integrity, and uses NewResolver/Resolve with ExactBinding. Missing or
+default-fallback binding and wrong publication identity remain UNKNOWN. Actual
+resolved options must be KeywordsPerAttempt=24, Attempts=3 and DF1=1/DF3=3.
+It compares the complete canonical Config (including unused catalog/bindings),
+excluding only the independently pinned revision, its derived config digest and
+intended DF. Retrieval-policy list order is retained. Existing Go fields for
+profile/prompt, models/providers/implementations, selection, SeedPolicy and routing
+remain equal; Go has no arbitrary numeric seed/packing/experiment model-route
+fields to invent here. Unsupported SeedPolicy values fail existing seal validation.
+Success returns only deterministic per-arm revision/raw and semantic config digests,
+resolved K/N/DF and bound data identity; every failure returns zero projection and
+ErrSealedPairUnknown, with no paths/config/text/nested diagnostics. It proves no
+approved bundle origin, image contents, live runtime/data, Actions/platform,
+provider, publication or role authority; those independent sources remain UNKNOWN.
+A future renderer must bind its consumed bytes to these exact hashes; rereading
+the same path later does not establish that identity or image inclusion.
+
 The common image contains immutable DF1 and research-only DF3 configuration.
-Tests verify K24/N3 and equality of the remaining projection, not a deployable
-runtime profile. The existing DF1/DF3 sealed research artifacts were not copied,
+Synthetic Go tests verify the actual sealed-byte pair and runtime resolution;
+the Python projection tests remain a separate contract, not a deployable runtime
+profile. The existing DF1/DF3 sealed research artifacts were not copied,
 staged, resealed or made release sources. The old 1/9 panel and pressure cohorts
 were not rerun and are not model answers.
 
