@@ -1,6 +1,10 @@
 # LWC-500: guarded Actions admission and synthetic contracts
 
 **Implementation/review only. Deployment and all live validation remain HOLD.**
+The next injected provider/Actions boundary and durable-authority protocol is
+documented in [formal adapter and operator contract](lwc-500-actions-adapter.md).
+It is exercised only by synthetic fixtures; the canonical live capability and
+transport gates below remain unchanged.
 Owner item 579 e11131 permits implementation and review, not resource creation,
 IAM/ACL changes, OAuth actions, data publication, live Query or a disposable test.
 Basis: item 330 e11110 design v2, SHA256
