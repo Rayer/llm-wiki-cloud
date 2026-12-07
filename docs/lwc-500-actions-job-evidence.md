@@ -102,6 +102,13 @@ the original authority; claims alone do not grant these permissions.
 
 The successful result has the existing `{binding,payload}` shape with workflow
 refs/SHAs, event, bounded `issued`/`valid_until` and `execution` job projection.
+It also carries `plan` from the independently authorized scope: null for prepare,
+the exact original digest for apply/recover. The adapter requires this field for
+explicit non-prepare job projections, validates it against the actual execute plan
+before plan-read/storage, and checks the same digest on every fresh context,
+including release. Two independently valid receipts for different plans cannot
+satisfy separate gates. Missing plan on a job-evidence response is UNKNOWN;
+genuinely absent legacy same-run job projections retain their prior contract.
 It does not replace #259 plan-continuation, committed roles/custody, lease/CAS,
 fresh release authorization or service/grant cleanup checks. A missing verifier,
 transport, job/protection or plan source stays typed UNKNOWN.

@@ -41,6 +41,7 @@ class ContinuationBoundary(StoredBoundary):
             result = super().verified_exchange(kind, dict(self.origin, operation=self.operation))
             result['binding'] = copy.deepcopy(binding)
             result['payload']['execution'] = copy.deepcopy(self.job)
+            result['payload']['plan'] = self.approved['plan']
             if self.context_fault:
                 self.context_fault(result)
             return result

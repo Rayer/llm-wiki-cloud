@@ -4,7 +4,7 @@ import unittest
 
 from test_isolation_continuation import ContinuationBoundary
 from test_query_isolation import fixture
-from isolation_adapter import ActionsAdapter, execute, WORKFLOW, CALLER
+from isolation_adapter import ActionsAdapter, CheckpointJournal, execute, WORKFLOW, CALLER
 from isolation_actions import ActionsContext, REPO, API
 from isolation_store import parse
 from support import Breakpoint, digest
@@ -80,6 +80,7 @@ class ActionsEvidenceTests(unittest.TestCase):
         self.assertEqual(job['check_run_id'], '901')
         self.assertNotEqual(job['job_id'], job['check_run_id'])
         self.assertEqual(result['binding'], e.binding)
+        self.assertEqual(result['payload']['plan'], e.plan)
         self.assertEqual(result['payload']['valid_until'], 80)
         self.assertEqual([r['path'] for r in e.calls], [
             '/repos/' + REPO + '/actions/runs/123/attempts/1',
@@ -202,6 +203,13 @@ class ActionsEvidenceTests(unittest.TestCase):
         self.assertEqual(len(state['services']), 2)
         self.assertEqual(parse(b.objects.value)['authority'], saved)
         self.assertIsNone(parse(b.objects.value)['lease'])
+        b.dispatch(plan, 'recover', run='800', job='801', check='901')
+        evidence = Evidence(b.current, b.request, 'recover', plan['digest'])
+        state = execute(ActionsAdapter(b, b.current, b.request, 'recover', lambda: b.now), plan)
+        self.assertTrue(all(row['status'] == 'deleted' for row in state['services'].values()))
+        self.assertEqual(len(b.provider.deletes), 2)
+        self.assertEqual(parse(b.objects.value)['authority'], saved)
+        self.assertIsNone(parse(b.objects.value)['lease'])
 
     def test_context_failure_prevents_storage_and_provider_even_for_prepare(self):
         faults = [lambda e: e.row.update(name='deploy / release'),
@@ -242,6 +250,106 @@ class ActionsEvidenceTests(unittest.TestCase):
             execute(ActionsAdapter(b, b.current, b.request, 'apply', lambda: b.now), plan)
         self.assertEqual((b.objects.value, b.objects.generation, len(b.objects.calls), b.calls), before)
         self.assertFalse(b.provider.creates)
+
+    def test_review_two_valid_authorities_with_different_plans_stop_before_plan_read(self):
+        for operation in ('apply', 'recover'):
+            with self.subTest(operation=operation):
+                b = ContinuationBoundary()
+                plan = execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+                if operation == 'recover':
+                    execute(ActionsAdapter(b, b.actor, b.request, 'apply', lambda: b.now), plan)
+                b.dispatch(plan, operation, job='801', check='901')
+                other = dict(plan, shared=dict(plan['shared'], uid='different-original-plan'))
+                other['digest'] = digest({k: v for k, v in other.items() if k != 'digest'})
+                evidence = Evidence(b.current, b.request, operation, other['digest'])
+                # Both independent sources accept their own exact original plan;
+                # neither is unavailable, tampered or internally inconsistent.
+                self.assertEqual(evidence.read()['binding'], evidence.binding)
+                self.assertEqual(b.verified_exchange('plan-continuation', b.approved)['binding'], b.approved)
+                original = b.verified_exchange
+                plan_reads = []
+                def boundary(kind, binding):
+                    if kind == 'actions-context': return evidence.context.verified_exchange(kind, binding)
+                    if kind == 'plan-read': plan_reads.append(copy.deepcopy(binding))
+                    return original(kind, binding)
+                b.verified_exchange = boundary
+                before = b.objects.value, b.objects.generation, len(b.objects.calls), copy.deepcopy(b.calls)
+                caught = None
+                try: execute(ActionsAdapter(b, b.current, b.request, operation, lambda: b.now), plan)
+                except Breakpoint as exc: caught = exc
+                self.assertIsNotNone(caught, 'disagreeing valid plans passed: plan-reads=%d provider-delta=%d' %
+                                     (len(plan_reads), len(b.calls) - len(before[3])))
+                self.assertFalse(plan_reads)
+                self.assertEqual((b.objects.value, b.objects.generation, len(b.objects.calls), b.calls), before)
+
+    def test_review_candidate_missing_plan_cannot_fall_back_to_legacy_context(self):
+        b = ContinuationBoundary()
+        plan = execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+        b.dispatch(plan, 'apply', job='801', check='901')
+        evidence = Evidence(b.current, b.request, 'apply', plan['digest'])
+        original = b.verified_exchange
+        reads = []
+        def boundary(kind, binding):
+            if kind == 'actions-context':
+                result = evidence.context.verified_exchange(kind, binding)
+                result['payload'].pop('plan', None)
+                return result
+            if kind == 'plan-read': reads.append(kind)
+            return original(kind, binding)
+        b.verified_exchange = boundary
+        before = b.objects.value, b.objects.generation, len(b.objects.calls), copy.deepcopy(b.calls)
+        with self.assertRaises(Breakpoint):
+            execute(ActionsAdapter(b, b.current, b.request, 'apply', lambda: b.now), plan)
+        self.assertFalse(reads)
+        self.assertEqual((b.objects.value, b.objects.generation, len(b.objects.calls), b.calls), before)
+
+    def test_review_fresh_context_plan_change_after_acquire_retains_lease(self):
+        for operation in ('apply', 'recover'):
+            with self.subTest(operation=operation):
+                b = ContinuationBoundary()
+                plan = execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+                if operation == 'recover':
+                    execute(ActionsAdapter(b, b.actor, b.request, 'apply', lambda: b.now), plan)
+                b.dispatch(plan, operation, job='801', check='901')
+                evidence = Evidence(b.current, b.request, operation, plan['digest'])
+                original = b.verified_exchange
+                acquired = {}
+                def boundary(kind, binding):
+                    nonlocal evidence
+                    if kind == 'actions-context': return evidence.context.verified_exchange(kind, binding)
+                    result = original(kind, binding)
+                    if kind == 'checkpoint-acquire':
+                        acquired.update(value=b.objects.value, generation=b.objects.generation,
+                            calls=len(b.objects.calls), provider=copy.deepcopy(b.calls))
+                        evidence = Evidence(b.current, b.request, operation, 'f' * 64)
+                        evidence.read()  # Newly refreshed, independently accepted job authority.
+                    return result
+                b.verified_exchange = boundary
+                with self.assertRaises(Breakpoint):
+                    execute(ActionsAdapter(b, b.current, b.request, operation, lambda: b.now), plan)
+                self.assertTrue(parse(acquired['value'])['lease'])
+                self.assertEqual((b.objects.value, b.objects.generation, len(b.objects.calls), b.calls),
+                    (acquired['value'], acquired['generation'], acquired['calls'], acquired['provider']))
+
+    def test_review_release_alone_rechecks_the_same_execution_plan(self):
+        b = ContinuationBoundary()
+        plan = execute(ActionsAdapter(b, b.actor, b.request, 'prepare', lambda: b.now))
+        b.dispatch(plan, 'apply', job='801', check='901')
+        evidence = Evidence(b.current, b.request, 'apply', plan['digest'])
+        original = b.verified_exchange
+        def boundary(kind, binding):
+            if kind == 'actions-context': return evidence.context.verified_exchange(kind, binding)
+            return original(kind, binding)
+        b.verified_exchange = boundary
+        adapter = ActionsAdapter(b, b.current, b.request, 'apply', lambda: b.now)
+        adapter.bind_plan(plan)
+        with self.assertRaises(Breakpoint):
+            with CheckpointJournal(adapter).locked(plan):
+                held = b.objects.value, b.objects.generation, len(b.objects.calls), copy.deepcopy(b.calls)
+                evidence = Evidence(b.current, b.request, 'apply', 'f' * 64)
+                evidence.read()
+        self.assertTrue(parse(held[0])['lease'])
+        self.assertEqual((b.objects.value, b.objects.generation, len(b.objects.calls), b.calls), held)
 
 
 if __name__ == '__main__': unittest.main()

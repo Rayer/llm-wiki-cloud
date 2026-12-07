@@ -127,6 +127,6 @@ class ActionsContext:
                'actions-authority-mismatch')
         payload = {k: c[k] for k in ('event_name', 'workflow_ref', 'workflow_sha',
                                     'job_workflow_ref', 'job_workflow_sha')}
-        payload.update(execution=job, issued=max(c['iat'], c['nbf'], proof['issued']),
+        payload.update(execution=job, plan=scope['plan'], issued=max(c['iat'], c['nbf'], proof['issued']),
                        valid_until=min(c['exp'], proof['valid_until']))
         return {'binding': binding, 'payload': payload}

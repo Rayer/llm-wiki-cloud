@@ -53,6 +53,7 @@ class ActionsAdapter:
                         'workflow': WORKFLOW, 'caller_workflow': CALLER}
         self.execution_binding = copy.deepcopy(self.binding)
         self.job, self.continuation, self.custody = None, None, None
+        self.validated_plan = None
         self.context()
 
     def receipt(self, kind, binding):
@@ -78,6 +79,11 @@ class ActionsAdapter:
         job = value.get('execution')
         if 'execution' in value:
             job_projection(job, actor)
+        if 'plan' in value or job is not None:
+            q.need((self.operation == 'prepare' and value.get('plan') is None) or
+                   (self.operation != 'prepare' and q.sha(value.get('plan')) and
+                    (self.validated_plan is None or value['plan'] == self.validated_plan)),
+                   'adapter-actions-plan-mismatch')
         q.need(self.job is None or self.job == job, 'adapter-actions-job-changed')
         self.job = copy.deepcopy(job)
         if self.continuation is not None:
@@ -99,6 +105,9 @@ class ActionsAdapter:
         q.need(plan.get('digest') == digest({k: v for k, v in plan.items() if k != 'digest'}) and
                plan.get('request') == self.request, 'adapter-continuation-plan')
         q.authority(plan['authority'])
+        q.need(self.validated_plan in (None, plan['digest']), 'adapter-execution-plan-changed')
+        self.validated_plan = plan['digest']
+        self.context()  # Bind fresh job evidence to the actual plan before plan-read.
         origin = dict(self.execution_binding, actor=copy.deepcopy(plan['authority']))
         if origin != self.execution_binding or self.job is not None:
             relation = {'origin': origin, 'plan': plan['digest'],
@@ -113,7 +122,8 @@ class ActionsAdapter:
 
     def scoped(self, plan):
         self.context()
-        q.need(plan['authority'] == self.actor and plan['request'] == self.request,
+        q.need(plan['authority'] == self.actor and plan['request'] == self.request and
+               (self.job is None or self.validated_plan == plan['digest']),
                'adapter-plan-scope')
         return dict(self.binding, plan=plan['digest'])
 
