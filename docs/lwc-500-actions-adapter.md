@@ -67,6 +67,10 @@ logging bodies. No such transport is installed. Only these shapes are admitted:
 Create ownership combines the operation/audit receipt, observed UID/etag and the
 plan/intent/creator/image/config/data/runtime/caller checks in the existing
 engine. Raw Service responses alone do not prove creator or data identity.
+An acknowledged DELETE LRO is retained even if its terminal ownership receipt
+is unavailable or invalid. Both immediate completion and later reconciliation
+require the terminal receipt's operation to equal that exact original LRO, with
+the original deleted UID; a replacement operation cannot enter the checkpoint.
 Unknown create never resends. Unknown delete only reads the retained operation;
 if its response was lost before any operation ref was retained, this adapter
 stays UNKNOWN instead of inventing a deletion audit API or resending.
@@ -85,10 +89,18 @@ exposure remain as disclosed in the design, with no IAM changes here.
 ## Durable authority/checkpoint protocol
 
 Prepare still performs no resource or grant mutation. After read-only admission,
-`plan-commit` acknowledges the exact plan digest as committed by the independent
-authority. `plan-read` must subsequently return that same plan, so a caller
-cannot replace shared prestate or other fields and recompute a consistent hash.
+`plan-commit` binds `{plan, subjects}` and acknowledges the digest of that entire
+authority envelope as committed. `subjects` maps publisher/issuer/revoker/QA to
+their original independently qualified subjects. `plan-read` must return that
+same envelope; the engine plan schema itself stays unchanged. A caller cannot
+replace shared prestate or role identity and recompute a consistent hash.
 The commit/read authority must key the original run/input binding immutably.
+At apply/recover entry, fresh qualification must still identify the same four
+subjects before any mutation or external revocation/cleanup read. Its evidence
+may be renewed for those original subjects under the existing validation rules;
+old signed receipts are not required to stay valid. Missing original mapping
+(including an older unbound authority record) is UNKNOWN, never filled from
+current role labels. This adds no people selection or Owner/QA approval gate.
 
 `CheckpointJournal` implements the existing journal interface with this protocol:
 

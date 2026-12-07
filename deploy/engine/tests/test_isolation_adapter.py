@@ -15,6 +15,7 @@ class Boundary:
         self.actor, self.request = fixture()
         self.provider = FakeProvider(self.actor, self.request)
         self.plan, self.state, self.version, self.lease = None, None, 0, None
+        self.subjects = None
         self.calls, self.receipts, self.operations = [], [], {}
         self.fail, self.tamper = None, None
         self.now, self.pending = 5, False
@@ -49,11 +50,12 @@ class Boundary:
         elif kind == 'shared-dev': payload = p.shared()
         elif kind == 'service-absence': payload = {'authoritative_absent': True}
         elif kind == 'plan-commit':
-            if self.plan is not None and self.plan != binding['plan']:
+            if self.plan is not None and (self.plan != binding['plan'] or self.subjects != binding['subjects']):
                 raise RuntimeError('synthetic immutable plan conflict')
             self.plan = copy.deepcopy(binding['plan'])
-            payload = {'digest': self.plan['digest'], 'durability': 'committed'}
-        elif kind == 'plan-read': payload = self.plan
+            self.subjects = copy.deepcopy(binding['subjects'])
+            payload = {'digest': digest({'plan': self.plan, 'subjects': self.subjects}), 'durability': 'committed'}
+        elif kind == 'plan-read': payload = {'plan': self.plan, 'subjects': self.subjects}
         elif kind == 'checkpoint-acquire':
             if self.lease or binding['plan'] != self.plan['digest']:
                 raise RuntimeError('synthetic lease conflict')
@@ -222,6 +224,91 @@ class AdapterTests(unittest.TestCase):
         self.assertIn('/operations/', self.b.state['services'][q.SERVICES[1]]['delete_operation'])
         execute(self.adapter('recover'), plan)
         self.assertEqual(len(self.b.provider.deletes), 2)
+
+    def test_review_acknowledged_terminal_delete_retains_lro_when_receipt_unavailable(self):
+        plan = self.prepare()
+        execute(self.adapter('apply'), plan)
+        name = q.SERVICES[1]
+        operation = q.PARENT + '/operations/delete-' + self.b.provider.resources[name]['uid']
+        self.b.fail = 'delete-ownership'
+        with self.assertRaises(Breakpoint): execute(self.adapter('recover'), plan)
+        self.assertTrue(self.b.operations[operation]['done'])
+        self.assertEqual(self.b.state['services'][name]['delete_operation'], operation)
+        self.b.provider.cleanup_grant = None
+        with self.assertRaises(Breakpoint): execute(self.adapter('recover'), plan)
+        self.b.provider.cleanup_grant = 'valid'
+        with self.assertRaises(Breakpoint): execute(self.adapter('recover'), plan)
+        self.assertEqual(self.b.state['services'][name]['status'], 'delete-unconfirmed')
+        self.assertEqual(self.b.state['services'][name]['delete_operation'], operation)
+        self.assertEqual(len(self.b.provider.deletes), 1)
+        self.assertTrue(any(r['method'] == 'GET' and r['path'] == operation for r in self.b.calls))
+        self.b.fail = None
+        state = execute(self.adapter('recover'), plan)
+        self.assertTrue(all(row['status'] == 'deleted' for row in state['services'].values()))
+        self.assertEqual(len([r for r in self.b.provider.deletes if r['name'] == name]), 1)
+        self.assertEqual(len(self.b.provider.deletes), 2)
+
+    def test_review_terminal_delete_receipt_cannot_replace_original_operation(self):
+        for phase in ('synchronous', 'reconcile'):
+            with self.subTest(phase=phase):
+                b = Boundary()
+                plan = execute(self.adapter('prepare', b))
+                execute(self.adapter('apply', b), plan)
+                name = q.SERVICES[1]
+                operation = q.PARENT + '/operations/delete-' + b.provider.resources[name]['uid']
+                if phase == 'reconcile':
+                    b.pending_delete = True
+                    with self.assertRaises(Breakpoint): execute(self.adapter('recover', b), plan)
+                original = b.verified_exchange
+                def substituted(kind, binding):
+                    result = original(kind, binding)
+                    if kind == 'delete-ownership':
+                        result['payload']['operation'] = q.PARENT + '/operations/substituted'
+                    return result
+                with patch.object(b, 'verified_exchange', side_effect=substituted):
+                    for _ in range(2):
+                        with self.assertRaises(Breakpoint): execute(self.adapter('recover', b), plan)
+                        self.assertEqual(b.state['services'][name]['status'], 'delete-unconfirmed')
+                        self.assertEqual(b.state['services'][name]['delete_operation'], operation)
+                    self.assertEqual(len(b.provider.deletes), 1)
+                state = execute(self.adapter('recover', b), plan)
+                self.assertTrue(all(row['status'] == 'deleted' for row in state['services'].values()))
+                self.assertEqual(len([r for r in b.provider.deletes if r['name'] == name]), 1)
+                self.assertEqual(len(b.provider.deletes), 2)
+
+    def test_review_original_subjects_cannot_change_or_disappear_at_operation_entry(self):
+        for role in ('publisher', 'issuer', 'revoker', 'qa'):
+            for operation in ('apply', 'recover'):
+                for change in ('different', 'missing'):
+                    with self.subTest(role=role, operation=operation, change=change):
+                        b = Boundary()
+                        plan = execute(self.adapter('prepare', b))
+                        if operation == 'recover': execute(self.adapter('apply', b), plan)
+                        before = (len(b.provider.creates), len(b.provider.cleaned), len(b.provider.deletes))
+                        start = len(b.receipts)
+                        if change == 'different':
+                            b.roles[role].update(subject='another-' + role, evidence='b' * 64)
+                        else:
+                            del b.roles[role]
+                        with self.assertRaises(Breakpoint): execute(self.adapter(operation, b), plan)
+                        self.assertEqual((len(b.provider.creates), len(b.provider.cleaned),
+                                          len(b.provider.deletes)), before)
+                        self.assertFalse(any(kind in ('revocation-events', 'checkpoint-acquire', 'cleanup-complete')
+                                             for kind, _ in b.receipts[start:]))
+
+    def test_review_fresh_qualification_for_original_subjects_is_accepted(self):
+        plan = self.prepare()
+        for row in self.b.roles.values(): row['evidence'] = 'b' * 64
+        execute(self.adapter('apply'), plan)
+        for row in self.b.roles.values(): row['evidence'] = 'c' * 64
+        state = execute(self.adapter('recover'), plan)
+        self.assertTrue(all(row['status'] == 'deleted' for row in state['services'].values()))
+
+    def test_review_missing_committed_subject_mapping_is_not_adopted_from_current_roles(self):
+        plan = self.prepare()
+        self.b.subjects = None
+        with self.assertRaises(Breakpoint): execute(self.adapter('apply'), plan)
+        self.assertFalse(self.b.provider.creates or self.b.provider.cleaned or self.b.provider.deletes)
 
     def test_lost_delete_without_operation_stays_unknown_without_resend(self):
         plan = self.prepare()

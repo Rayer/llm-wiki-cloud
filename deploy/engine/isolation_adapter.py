@@ -73,6 +73,9 @@ class ActionsAdapter:
                    row['data'] == request['data'] and row['qa_actor'] == self.actor['qa_actor'] and
                    row['issuer'] == self.actor['issuer'] and row['audience'] == self.actor['audience'],
                    'adapter-qualified-' + role)
+        if hasattr(self, 'subjects'):
+            q.need(self.subjects == {role: row['subject'] for role, row in self.roles.items()},
+                   'adapter-original-subjects-changed')
         return True
 
     def capabilities(self):
@@ -187,12 +190,18 @@ class ActionsAdapter:
         operation = self.operation_result(response['body'])
         if response['body'].get('done') is not True or response['body'].get('error'):
             return {'operation': operation, 'terminal': False}
-        return self.deletion_receipt(deletion, operation)
+        try:
+            return self.deletion_receipt(deletion, operation)
+        except Breakpoint:
+            # Retain the provider's acknowledged LRO, never a substituted receipt.
+            return {'operation': operation, 'terminal': False}
 
     def deletion_receipt(self, deletion, operation):
         value = self.receipt('delete-ownership', dict(self.scoped(self.plan),
                              deletion=deletion, operation=operation))
         q.need(set(value) == {'terminal', 'operation', 'deleted_uid'}, 'adapter-delete-receipt-shape')
+        q.need(value['terminal'] is True and value['operation'] == operation and
+               value['deleted_uid'] == deletion['uid'], 'adapter-delete-receipt-binding')
         return value
 
     def reconcile_delete(self, deletion, operation):
@@ -270,12 +279,18 @@ def execute(adapter, plan=None):
     a.context()
     if a.operation == 'prepare':
         plan = q.prepare(a.actor, a.request, a, a.clock())
-        ack = a.receipt('plan-commit', dict(a.binding, plan=plan))
-        q.need(ack == {'digest': plan['digest'], 'durability': 'committed'},
+        authority = {'plan': plan, 'subjects': {role: row['subject'] for role, row in a.roles.items()}}
+        ack = a.receipt('plan-commit', dict(a.binding, **authority))
+        q.need(ack == {'digest': digest(authority), 'durability': 'committed'},
                'adapter-plan-uncommitted')
         return plan
     q.need(isinstance(plan, dict), 'adapter-retained-plan-required')
-    q.need(a.receipt('plan-read', a.binding) == plan, 'adapter-retained-plan-mismatch')
+    authority = a.receipt('plan-read', a.binding)
+    q.need(set(authority) == {'plan', 'subjects'} and authority['plan'] == plan,
+           'adapter-retained-plan-mismatch')
+    a.subjects = authority['subjects']
+    q.need(isinstance(a.subjects, dict) and set(a.subjects) == {'publisher', 'issuer', 'revoker', 'qa'} and
+           all(q.nonempty(subject) for subject in a.subjects.values()), 'adapter-original-subjects-missing')
     a.plan = plan
     journal = CheckpointJournal(a)
     if a.operation == 'apply':
