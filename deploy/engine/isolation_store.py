@@ -145,7 +145,8 @@ class CheckpointStore:
                        deletion['create_operation'] == record.get('operation'), 'store-delete-intent')
             if 'delete_receipt' in row or row['status'] == 'deleted':
                 receipt = row.get('delete_receipt')
-                q.need(isinstance(receipt, dict) and set(receipt) == {'terminal', 'operation', 'deleted_uid'} and
+                q.need(q.nonempty(row.get('delete_operation')) and isinstance(receipt, dict) and
+                       set(receipt) == {'terminal', 'operation', 'deleted_uid'} and
                        receipt['terminal'] is True and receipt['operation'] == row.get('delete_operation') and
                        receipt['deleted_uid'] == row.get('record', {}).get('uid'), 'store-delete-receipt')
         lease = value['lease']

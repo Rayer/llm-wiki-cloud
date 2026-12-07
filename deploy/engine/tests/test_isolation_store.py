@@ -292,6 +292,39 @@ class StoreTests(unittest.TestCase):
         held = self.acquire(plan)
         self.assertEqual(self.cas(plan, held['lease'], held['version'], held['state'])['version'], held['version'] + 1)
 
+    def test_terminal_receipt_requires_stored_original_parent_delete_operation(self):
+        for fault in ('missing', 'null', 'empty', 'foreign', 'wrong-receipt', 'null-receipt'):
+            with self.subTest(fault=fault):
+                self.b = StoredBoundary()
+                plan = self.prepare()
+                execute(self.adapter('apply'), plan)
+                held = self.acquire(plan)
+                state = copy.deepcopy(held['state'])
+                name = q.SERVICES[0]
+                row = state['services'][name]
+                record = row['record']
+                row.update(status='delete-unconfirmed', delete_intent={
+                    'name': name, 'uid': record['uid'], 'etag': record['etag'],
+                    'plan': plan['digest'], 'create_operation': record['operation']})
+                pending = self.cas(plan, held['lease'], held['version'], state)
+                operation = q.PARENT + '/operations/delete-fixture'
+                if fault in ('missing', 'null'): operation = None
+                elif fault == 'empty': operation = ''
+                elif fault == 'foreign': operation = 'projects/foreign/locations/elsewhere/operations/delete'
+                if fault != 'missing': row['delete_operation'] = operation
+                receipt_operation = q.PARENT + '/operations/substitute' if fault == 'wrong-receipt' else operation
+                if fault == 'null-receipt': receipt_operation = None
+                row.update(status='deleted', delete_receipt={
+                    'terminal': True, 'operation': receipt_operation, 'deleted_uid': record['uid']})
+                before = (self.b.objects.value, self.b.objects.generation,
+                          len([r for r in self.b.objects.calls if r['method'] == 'POST']))
+                with self.assertRaises(Breakpoint): self.cas(plan, held['lease'], pending['version'], state)
+                self.assertEqual((self.b.objects.value, self.b.objects.generation,
+                                  len([r for r in self.b.objects.calls if r['method'] == 'POST'])), before)
+                self.assertEqual(self.b.store.read()[0]['version'], pending['version'])
+                self.assertEqual(self.b.store.read()[0]['state']['services'][name]['status'], 'delete-unconfirmed')
+                self.assertFalse(self.b.provider.deletes)
+
     def test_unconfirmed_or_unreadable_commit_never_authorizes_provider_send(self):
         for loss in ('before', 'after-unreadable'):
             with self.subTest(loss=loss):
