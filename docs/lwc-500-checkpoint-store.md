@@ -160,6 +160,10 @@ separate handoffs; local implementation does not wait for or replace them.
 
 ## Offline cross-run continuation boundary
 
+An injected [Actions job evidence candidate](lwc-500-actions-job-evidence.md)
+correlates signature-verified claims and exact run-attempt/job REST reads for the
+existing actions-context interface; it installs no real attestation or transport.
+
 Implementation/review scope: item 579 e11131/e11966, `msg_6f4a398a5bc9`, design
 item 330 e11110. The existing manual wrapper selects one operation per dispatch;
 prepare, apply and recover may therefore have different Actions runs. Changing
