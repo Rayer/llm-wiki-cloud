@@ -17,6 +17,7 @@ class Objects:
         self.calls, self.loss, self.unreadable = [], None, False
         self.lock = threading.Lock()  # Models server atomicity, never a client lock.
         self.before_post = None
+        self.next_generation = None
 
     def exchange(self, request):
         self.calls.append(copy.deepcopy(request))
@@ -42,7 +43,8 @@ class Objects:
                     if self.loss != 'before':
                         self.name = query['name']
                         self.value = request['body']
-                        self.generation += 1
+                        self.generation = self.next_generation if self.next_generation is not None else self.generation + 1
+                        self.next_generation = None
                         body = encode({'bucket': 'synthetic-checkpoint-only.invalid', 'name': self.name,
                                        'generation': str(self.generation)})
                     if self.loss:
@@ -190,6 +192,105 @@ class StoreTests(unittest.TestCase):
         self.b.restart('prepare-job')
         self.assertEqual(self.b.store.read()[0]['version'], 1)
         with self.assertRaises(Breakpoint): self.cas(plan, held['lease'], 0, held['state'])
+
+    def test_review_unique_decreasing_generation_commits(self):
+        plan = self.prepare()
+        held = self.acquire(plan)
+        self.b.objects.generation = 100
+        self.b.objects.next_generation = 99
+        before = len([r for r in self.b.objects.calls if r['method'] == 'POST'])
+        self.assertEqual(self.cas(plan, held['lease'], 0, held['state'])['version'], 1)
+        self.assertEqual(self.b.objects.generation, 99)
+        posts = [r for r in self.b.objects.calls if r['method'] == 'POST']
+        self.assertEqual(len(posts), before + 1)
+        self.assertEqual(posts[-1]['query']['ifGenerationMatch'], '100')
+
+    def test_review_generation_confirmation_still_requires_new_exact_content_and_ack(self):
+        for fault in ('same-generation', 'incorrect-ack', 'different-bytes'):
+            with self.subTest(fault=fault):
+                self.b = StoredBoundary()
+                plan = self.prepare()
+                held = self.acquire(plan)
+                self.b.objects.generation = 100
+                self.b.objects.next_generation = 100 if fault == 'same-generation' else 99
+                original = self.b.objects.exchange
+                def corrupt(request):
+                    result = original(request)
+                    if request['method'] == 'POST':
+                        if fault == 'incorrect-ack':
+                            metadata = json.loads(result['body'])
+                            metadata['generation'] = '98'
+                            result['body'] = encode(metadata)
+                        elif fault == 'different-bytes':
+                            value = json.loads(self.b.objects.value)
+                            value['write_id'] = 'different-nonce'
+                            self.b.objects.value = encode(value)
+                    return result
+                self.b.objects.exchange = corrupt
+                before = len([r for r in self.b.objects.calls if r['method'] == 'POST'])
+                with self.assertRaises(Breakpoint): self.cas(plan, held['lease'], 0, held['state'])
+                self.assertEqual(len([r for r in self.b.objects.calls if r['method'] == 'POST']), before + 1)
+                self.assertFalse(self.b.provider.creates)
+
+    def test_review_current_version_cas_cannot_erase_or_replace_committed_state(self):
+        cases = ('disappear', 'intent', 'pending-operation', 'record-operation', 'uid', 'etag', 'status',
+                 'deleted-status', 'delete-intent', 'delete-operation', 'delete-receipt',
+                 'issuance', 'verification', 'history-drop', 'history-rewrite')
+        for fault in cases:
+            with self.subTest(fault=fault):
+                self.b = StoredBoundary()
+                plan = self.prepare()
+                execute(self.adapter('apply'), plan)
+                if fault in cases[7:]: execute(self.adapter('recover'), plan)
+                held = self.acquire(plan)
+                state = copy.deepcopy(held['state'])
+                row = state['services'][q.SERVICES[0]]
+                if fault == 'disappear': state['services'] = {}
+                elif fault == 'intent':
+                    row['intent'] = row['record']['intent'] = 'b' * 64
+                elif fault == 'pending-operation': row['pending_operation'] = q.PARENT + '/operations/substitute'
+                elif fault == 'record-operation': row['record']['operation'] = q.PARENT + '/operations/substitute'
+                elif fault == 'uid': row['record']['uid'] = 'substitute-uid'
+                elif fault == 'etag': row['record']['etag'] = 'substitute-etag'
+                elif fault == 'status': row['status'] = 'create-unconfirmed'
+                elif fault == 'deleted-status': row['status'] = 'delete-unconfirmed'
+                elif fault == 'delete-intent':
+                    del row['delete_intent']
+                    del row['delete_operation']
+                    del row['delete_receipt']
+                    row['status'] = 'ready'
+                elif fault == 'delete-operation':
+                    row['delete_operation'] = row['delete_receipt']['operation'] = q.PARENT + '/operations/substitute'
+                elif fault == 'delete-receipt':
+                    del row['delete_receipt']
+                    row['status'] = 'delete-unconfirmed'
+                elif fault == 'issuance': del state['issuance_receipt']
+                elif fault == 'verification': del state['grant_verification']
+                elif fault == 'history-drop': state['events'] = []
+                else: state['events'][0]['stage'] = 'rewritten'
+                before = (self.b.objects.value, self.b.objects.generation,
+                          len([r for r in self.b.objects.calls if r['method'] == 'POST']),
+                          len(self.b.provider.creates), len(self.b.provider.deletes))
+                with self.assertRaises(Breakpoint): self.cas(plan, held['lease'], held['version'], state)
+                self.assertEqual((self.b.objects.value, self.b.objects.generation,
+                                  len([r for r in self.b.objects.calls if r['method'] == 'POST']),
+                                  len(self.b.provider.creates), len(self.b.provider.deletes)), before)
+
+    def test_review_pending_and_reconciled_operations_remain_legal_across_clients(self):
+        plan = self.prepare()
+        self.b.pending = True
+        with self.assertRaises(Breakpoint): execute(self.adapter('apply'), plan)
+        self.b.restart('resume-create')
+        execute(self.adapter('apply'), plan)
+        self.b.pending_delete = True
+        with self.assertRaises(Breakpoint): execute(self.adapter('recover'), plan)
+        self.b.restart('resume-delete')
+        state = execute(self.adapter('recover'), plan)
+        self.assertTrue(all(r['status'] == 'deleted' for r in state['services'].values()))
+        self.assertEqual(len(self.b.provider.creates), 2)
+        self.assertEqual(len(self.b.provider.deletes), 2)
+        held = self.acquire(plan)
+        self.assertEqual(self.cas(plan, held['lease'], held['version'], held['state'])['version'], held['version'] + 1)
 
     def test_unconfirmed_or_unreadable_commit_never_authorizes_provider_send(self):
         for loss in ('before', 'after-unreadable'):

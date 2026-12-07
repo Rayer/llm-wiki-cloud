@@ -184,9 +184,42 @@ class CheckpointStore:
         except Exception:
             pass  # Never resend: reconcile one possibly accepted conditional write.
         current, actual = self.read()
-        q.need(current is not None and encode(current) == data and actual > generation and
+        q.need(current is not None and encode(current) == data and actual != generation and
                (acknowledged is None or actual == acknowledged), 'store-write-unconfirmed')
         return current
+
+    def advance(self, before, after, plan):
+        """Only append evidence/arms and advance the existing engine lifecycle."""
+        for key in ('plan', 'issuance_receipt', 'grant_verification'):
+            if key in before:
+                q.need(key in after and encode(after[key]) == encode(before[key]), 'store-evidence-regression')
+        q.need(set(before['services']) <= set(after['services']), 'store-arm-regression')
+        history = before['events']
+        q.need(len(after['events']) >= len(history) and encode(after['events'][:len(history)]) == encode(history),
+               'store-history-regression')
+        transitions = {'create-unconfirmed': {'create-unconfirmed', 'ready'},
+                       'ready': {'ready', 'delete-unconfirmed'},
+                       'delete-unconfirmed': {'delete-unconfirmed', 'deleted'}, 'deleted': {'deleted'}}
+        for name, row in after['services'].items():
+            old = before['services'].get(name)
+            if old is None:
+                intent = digest({'plan': plan['digest'], 'attempt': plan['authority']['run_attempt'], 'name': name})
+                q.need(row == {'intent': intent, 'status': 'create-unconfirmed'}, 'store-create-intent-required')
+                continue
+            q.need(row['status'] in transitions[old['status']], 'store-status-regression')
+            # Once observed, intents, owned UID/etag and operation/receipt fields
+            # cannot disappear or change, even at a current CAS version.
+            q.need(all(key in row and encode(row[key]) == encode(value)
+                       for key, value in old.items() if key != 'status'), 'store-owned-history-regression')
+            if 'record' in row:
+                q.need(row.get('pending_operation', row['record']['operation']) == row['record']['operation'],
+                       'store-create-operation-mismatch')
+                if 'record' not in old:
+                    q.need(row['status'] == 'ready', 'store-ready-receipt-required')
+            if any(key in row for key in ('delete_intent', 'delete_operation', 'delete_receipt')):
+                q.need(row['status'] in ('delete-unconfirmed', 'deleted'), 'store-delete-intent-required')
+            if 'delete_receipt' in row:
+                q.need(row['status'] == 'deleted', 'store-deleted-receipt-required')
 
     def verified_exchange(self, kind, binding):
         self.admission()
@@ -229,6 +262,8 @@ class CheckpointStore:
                     q.need(self.clock() < lease['expires'] and type(binding['version']) is int and
                            binding['version'] == value['version'] and
                            binding['state_digest'] == digest(binding['state']), 'store-stale-cas')
+                    candidate = self.validate(dict(value, state=copy.deepcopy(binding['state'])))
+                    self.advance(value['state'], candidate['state'], value['authority']['plan'])
                     value['state'] = copy.deepcopy(binding['state'])
                     value['version'] += 1
                     value = self.write(value, generation)

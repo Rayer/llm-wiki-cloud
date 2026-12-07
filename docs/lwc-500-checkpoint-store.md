@@ -55,13 +55,18 @@ Official grounding: [request preconditions](https://docs.cloud.google.com/storag
 [objects.get](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/get),
 and [consistency](https://docs.cloud.google.com/storage/docs/consistency).
 Generation-match 0 permits creation only without a live object; conflicting
-conditional writes fail rather than replace a newer generation. These are
+conditional writes fail when the current generation differs from the expected
+generation. [Generation IDs](https://docs.cloud.google.com/storage/docs/metadata#generation-number)
+are unique opaque versions and need not increase; the client uses equality, not
+numeric ordering. These are
 documented semantics, not live validation by this task. Publicly cached download
 URLs are not a substitute for the private authenticated JSON API reads.
 
 Each write has a fresh internal nonce, then a coherent authoritative readback.
-The complete canonical document must match, with a newer generation (and the
-acknowledged generation when available). Lost/malformed acknowledgement never
+The complete canonical document including its nonce must match, with a valid
+generation distinct from the prior one (and the exact acknowledged generation
+when available). A decreasing unique generation is valid; unchanged generation,
+wrong acknowledgement or different bytes remain UNKNOWN. Lost/malformed acknowledgement never
 causes another POST: one readback either proves that exact commit or returns
 UNKNOWN. A stale logical CAS replay is rejected rather than issuing a fresh
 authorization acknowledgement. If a write may have committed but readback is
@@ -78,6 +83,27 @@ before and after the confirmed write; version increases by one. Release also
 uses a generation precondition. Independent clients share only the backend;
 neither a local lock nor a cached generation is treated as cross-job authority.
 The test server lock models provider atomicity and is not used by the client.
+This logical CAS version is separate from the opaque backend generation.
+
+A current lease/version does not permit rolling state back. Before POST, CAS
+retains every committed arm, immutable intent, owned record (UID/etag and create
+operation), known pending/delete operation and completed deletion evidence.
+Issuance/verification fields already committed cannot disappear or change;
+history is append-only. New arms start with the original create intent, and
+status moves only create-unconfirmed → ready → delete-unconfirmed → deleted,
+with same-status saves allowed. Original receipts/IDs must remain coherent:
+create-unconfirmed may become ready through its owned create receipt;
+delete-unconfirmed may become deleted through the original bound deletion receipt.
+Invalid transitions leave object bytes, version and provider calls unchanged.
+
+[Same-name write limits](https://docs.cloud.google.com/storage/quotas) document
+one write per second, with possible throttling above that rate. This candidate
+performs several durable saves per engine operation and has not been qualified
+against that live pacing limit. Its current 60-second lease and original plan
+deadline may expire while persistence is unavailable. No pre-send save is skipped,
+and no sleep, delay or automatic retry is added to fit a quota. Ambiguous writes
+still require exact authoritative readback or UNKNOWN; real scheduling/fencing
+and pacing qualification remain integration dependencies, not a readiness claim.
 
 An expired held lease is **not automatically stolen**. GCS object preconditions
 cannot fence a paused Cloud Run sender. A committed write that completes after
