@@ -909,9 +909,6 @@
                 "security": [
                     {
                         "BearerAuth": []
-                    },
-                    {
-                        "ProjectHeader": []
                     }
                 ],
                 "description": "Returns the V1 API health status.",
@@ -2281,13 +2278,11 @@
             "post": {
                 "security": [
                     {
-                        "BearerAuth": []
-                    },
-                    {
+                        "BearerAuth": [],
                         "ProjectHeader": []
                     }
                 ],
-                "description": "Full-text search across sources and concepts. Mode \"wiki\" returns raw results, \"full\" adds AI-synthesized answer. Recovered optional AI failures include bounded ai_operation_failures with the source resolved for this request while retaining retrieval results. Model-prior full responses with insufficient_evidence/no_qualified_evidence include citations:[] and the model-prior evidence metadata; legacy nil citations remain omitted.",
+                "description": "Full-text search across sources and concepts. Requires an ordinary access token or Project Key in Authorization Bearer, together with a valid X-Project-ID. Mode \"wiki\" returns raw results, \"full\" adds AI-synthesized answer. Recovered optional AI failures include bounded ai_operation_failures with the source resolved for this request while retaining retrieval results. Model-prior full responses with insufficient_evidence/no_qualified_evidence include citations:[] and the model-prior evidence metadata; legacy nil citations remain omitted.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2418,12 +2413,9 @@
                 "security": [
                     {
                         "BearerAuth": []
-                    },
-                    {
-                        "ProjectHeader": []
                     }
                 ],
-                "description": "Returns 200 when the concept cache is warm for the request scope. Returns 503 if the cache is not ready.",
+                "description": "Requires Bearer authentication. Returns 200 when the concept cache is warm for the request scope. Returns 503 if project scope is missing, generated data is unavailable, or the cache is not ready. Authentication alone does not guarantee readiness; X-Project-ID does not establish project scope on this route.",
                 "produces": [
                     "application/json"
                 ],
@@ -2909,6 +2901,9 @@
         "gcs.WikiPage": {
             "type": "object",
             "properties": {
+                "added_at": {
+                    "type": "string"
+                },
                 "ann_updated_at": {
                     "type": "string"
                 },
@@ -2923,6 +2918,10 @@
                     "items": {
                         "type": "string"
                     }
+                },
+                "content_updated_at": {
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "dirty": {
                     "type": "boolean"
@@ -3235,6 +3234,16 @@
         "handler.PipelineFailureDiagnostic": {
             "type": "object",
             "properties": {
+                "byok_failure_reason": {
+                    "type": "string",
+                    "enum": [
+                        "authentication",
+                        "quota",
+                        "billing",
+                        "permission",
+                        "model_configuration"
+                    ]
+                },
                 "child_command": {
                     "type": "string"
                 },
@@ -3258,16 +3267,6 @@
                 },
                 "version": {
                     "type": "integer"
-                },
-                "byok_failure_reason": {
-                    "type": "string",
-                    "enum": [
-                        "authentication",
-                        "quota",
-                        "billing",
-                        "permission",
-                        "model_configuration"
-                    ]
                 }
             }
         },
@@ -3796,6 +3795,9 @@
         "query.AIOperationFailure": {
             "type": "object",
             "properties": {
+                "actionable_reason": {
+                    "type": "string"
+                },
                 "class": {
                     "type": "string"
                 },
@@ -3813,6 +3815,9 @@
         "releasenotes.ContentResponse": {
             "type": "object",
             "properties": {
+                "canonical_product_version": {
+                    "type": "string"
+                },
                 "entries": {
                     "type": "array",
                     "items": {
@@ -3820,6 +3825,12 @@
                     }
                 },
                 "is_current": {
+                    "type": "boolean"
+                },
+                "legacy_alias": {
+                    "type": "boolean"
+                },
+                "legacy_fallback": {
                     "type": "boolean"
                 },
                 "locale": {
@@ -3838,6 +3849,9 @@
                     "type": "string"
                 },
                 "requested_locale": {
+                    "type": "string"
+                },
+                "requested_product_version": {
                     "type": "string"
                 },
                 "schema_version": {
@@ -3871,8 +3885,23 @@
         "releasenotes.IndexResponse": {
             "type": "object",
             "properties": {
+                "compatibility_aliases": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/releasenotes.PublicAlias"
+                    }
+                },
+                "component_details_status": {
+                    "type": "string"
+                },
                 "current": {
                     "$ref": "#/definitions/releasenotes.VersionSummary"
+                },
+                "current_components": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/releasenotes.PublicComponent"
+                    }
                 },
                 "current_product_version": {
                     "type": "string"
@@ -3894,6 +3923,52 @@
                 },
                 "schema_version": {
                     "type": "integer"
+                }
+            }
+        },
+        "releasenotes.PublicAlias": {
+            "type": "object",
+            "properties": {
+                "canonical_version": {
+                    "type": "string"
+                },
+                "legacy_row_version": {
+                    "type": "string"
+                },
+                "requested_version": {
+                    "type": "string"
+                }
+            }
+        },
+        "releasenotes.PublicComponent": {
+            "type": "object",
+            "properties": {
+                "commit": {
+                    "type": "string"
+                },
+                "component": {
+                    "type": "string"
+                },
+                "deployment_id": {
+                    "type": "string"
+                },
+                "image_digest": {
+                    "type": "string"
+                },
+                "image_tag": {
+                    "type": "string"
+                },
+                "job_name": {
+                    "type": "string"
+                },
+                "product_version": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                },
+                "source_sha": {
+                    "type": "string"
                 }
             }
         },
@@ -4738,7 +4813,7 @@
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "JWT Bearer token issued by the standalone Auth service. Format: \\\"Bearer \u003ctoken\u003e\\\".",
+            "description": "Authorization Bearer credential. Accepted credential kinds and permissions depend on the operation. Format: \\\"Bearer \u003ctoken\u003e\\\".",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
